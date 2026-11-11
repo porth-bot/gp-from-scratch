@@ -239,7 +239,7 @@ def unit(cell: str, suffix: str) -> str:
 def test_section_2_hand_set_row():
     ref = log("co2")["handset"]
     _, lml, rmse, cover, trend = cells(section("2."), "hand-set init")
-    assert lml == "—"
+    assert lml == "-"
     assert_rounds_to(ref["rmse"], unit(rmse, "ppm"), "Sec. 2 hand-set RMSE")
     assert_rounds_to(ref["cover"], cover, "Sec. 2 hand-set coverage")
     assert_rounds_to(ref["trend_l"], unit(trend, "yr"), "Sec. 2 hand-set trend l")
@@ -1712,7 +1712,7 @@ def test_section_16_limitations_paragraph():
     amp, size = L["amplitude"], L["size"]
     rq = L["gradient"][1]
     para = quoted(README, r"(\*\*Non-Gaussian likelihoods reach as far as Laplace[\s\S]*?)\n(?:- \*\*|## )")
-    assert_rounds_to(-amp[0]["log_Z_err"], quoted(para, r"— ([\d.]+)\s+nats at \$s\^2=0.25\$"),
+    assert_rounds_to(-amp[0]["log_Z_err"], quoted(para, r": ([\d.]+)\s+nats at \$s\^2=0.25\$"),
                      "Limitations evidence error at s2=0.25")
     assert_rounds_to(-amp[-1]["log_Z_err"], quoted(para, r"and ([\d.]+) at \$s\^2=64\$"),
                      "Limitations evidence error at s2=64")

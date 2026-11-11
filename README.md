@@ -2,20 +2,20 @@
 
 ![ci](https://github.com/porth-bot/gp-from-scratch/actions/workflows/ci.yml/badge.svg)
 
-Gaussian process regression in pure NumPy — no GPy, no GPflow, no
-scikit-learn in the library itself — with **every hand-derived gradient
+Gaussian process regression in pure NumPy (no GPy, no GPflow, no
+scikit-learn in the library itself) with **every hand-derived gradient
 checked against finite differences** and **every posterior cross-checked
 against scikit-learn** in the tests. Kernels with analytic log-space
 gradients, marginal-likelihood optimization, calibration analysis, and a
-real-data forecast (Mauna Loa CO₂) — plus the neural-tangent-kernel
+real-data forecast (Mauna Loa CO₂), plus the neural-tangent-kernel
 correspondence: a from-scratch wide ReLU network converging to its analytic
 GP limit as width grows.
 
 ![co2](figures/co2_forecast.png)
 
 *Mauna Loa CO₂, 819 monthly means (1958–2026), fit with a hand-composed
-kernel — RBF trend + (Periodic × RBF) drifting seasonality + RationalQuadratic
-medium-term + Matérn-3/2 short-term — whose twelve free hyperparameters are set
+kernel: RBF trend + (Periodic × RBF) drifting seasonality + RationalQuadratic
+medium-term + Matérn-3/2 short-term, whose twelve free hyperparameters are set
 by maximizing the evidence. The seasonal period is frozen at exactly 1 year
 (known physics; it also removes a gradient instability). The forecast to 2040
 keeps the seasons because the kernel says the correlation is exactly periodic.*
@@ -24,13 +24,13 @@ keeps the seasons because the kernel says the correlation is exactly periodic.*
 
 A Gaussian process places a prior directly on functions: any finite set of
 values $f(X)$ is jointly Gaussian with covariance $K_{ij} = k(x_i, x_j)$.
-With Gaussian observation noise, the posterior is Gaussian in closed form —
-no MCMC, no variational bound — so regression, uncertainty, and model
+With Gaussian observation noise, the posterior is Gaussian in closed form
+(no MCMC, no variational bound), so regression, uncertainty, and model
 selection all reduce to linear algebra. This repo implements that linear
 algebra from scratch, the kernels and their gradients by hand, and then
 follows the same math out to its large-width neural-network limit.
 
-Everything rests on one identity — $(f(X_*), y)$ is jointly Gaussian — and
+Everything rests on one identity ($(f(X_*), y)$ is jointly Gaussian) and
 Gaussian conditioning via the Schur complement (derived in
 [`theory/derivations.md`](theory/derivations.md), Sec. 1):
 
@@ -38,7 +38,7 @@ $$\mu_* = K_*^\top (K + \sigma^2 I)^{-1} y, \qquad \Sigma_* = K_{**} - K_*^\top 
 
 The inverse is never formed. With $L = \operatorname{chol}(K + \sigma^2 I)$,
 predictions are two triangular solves and the log-determinant is
-$2\sum_i \log L_{ii}$ — free from the same factorization that gives the mean.
+$2\sum_i \log L_{ii}$, free from the same factorization that gives the mean.
 Hyperparameters come from **type-II maximum likelihood** (empirical Bayes):
 maximize the log evidence
 
@@ -55,24 +55,24 @@ derived in Sec. 2 and checked against central differences in the tests.
 
 | Module | Contents |
 |---|---|
-| [`gp/gp.py`](gp/gp.py) | Exact GP regression via Cholesky; posterior mean/variance; log marginal likelihood **and** its analytic gradient (trace identity); **closed-form leave-one-out CV** (predictive mean/variance and log-CV score from the *same* factorization — O(n³) once, not n refits; R&W 5.4.2); never forms $K^{-1}$ for prediction |
-| [`gp/kernels.py`](gp/kernels.py) | RBF, Matérn (½, 3⁄2, 5⁄2), Periodic, RationalQuadratic (RBF scale mixture; → RBF as α→∞), **ARD** (per-dimension lengthscales; → isotropic RBF when equal), **Gibbs** (nonstationary — input-dependent lengthscale $\ell(x)=e^{a+bx}$, PSD for any positive $\ell(\cdot)$; → RBF exactly when $b=0$) — each with analytic gradients in **log-parameter space** — plus `Sum`/`Product` composition and a **frozen-hyperparameter mask** (freeze e.g. a known period; `theta`/`grads`/`n_params` all honor it) |
-| [`gp/optimize.py`](gp/optimize.py) | Adam on the (negative) log evidence, with a callback for path logging, plus **multi-start ML-II** (the evidence is multimodal — §9) |
-| [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space — the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
+| [`gp/gp.py`](gp/gp.py) | Exact GP regression via Cholesky; posterior mean/variance; log marginal likelihood **and** its analytic gradient (trace identity); **closed-form leave-one-out CV** (predictive mean/variance and log-CV score from the *same* factorization: O(n³) once, not n refits; R&W 5.4.2); never forms $K^{-1}$ for prediction |
+| [`gp/kernels.py`](gp/kernels.py) | RBF, Matérn (½, 3⁄2, 5⁄2), Periodic, RationalQuadratic (RBF scale mixture; → RBF as α→∞), **ARD** (per-dimension lengthscales; → isotropic RBF when equal), **Gibbs** (nonstationary: input-dependent lengthscale $\ell(x)=e^{a+bx}$, PSD for any positive $\ell(\cdot)$; → RBF exactly when $b=0$), each with analytic gradients in **log-parameter space**, plus `Sum`/`Product` composition and a **frozen-hyperparameter mask** (freeze e.g. a known period; `theta`/`grads`/`n_params` all honor it) |
+| [`gp/optimize.py`](gp/optimize.py) | Adam on the (negative) log evidence, with a callback for path logging, plus **multi-start ML-II** (the evidence is multimodal, §9) |
+| [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space: the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
 | [`gp/laplace.py`](gp/laplace.py) | **Non-Gaussian likelihoods** via the Laplace approximation (R&W Alg. 3.1/3.2): Bernoulli-logit, Poisson-log and a Gaussian control, a damped Newton solve that factorizes $B = I + W^{1/2}KW^{1/2}$ rather than $K$, the approximate log evidence, and predictive probabilities averaged over the latent by Gauss-Hermite quadrature, and the evidence gradient with its implicit $d\hat f/d\theta$ term (R&W Alg. 5.1) so ML-II is gradient ascent rather than a grid (§16) |
-| [`gp/nn.py`](gp/nn.py) | A finite-width one-hidden-layer ReLU network with **hand-written backprop** — the empirical object the NTK theory predicts |
+| [`gp/nn.py`](gp/nn.py) | A finite-width one-hidden-layer ReLU network with **hand-written backprop**, the empirical object the NTK theory predicts |
 | [`gp/ntk.py`](gp/ntk.py) | Arc-cosine kernels $\kappa_0,\kappa_1$ (Cho & Saul 2009), the NNGP and NTK of that network, and the **closed-form linearized-GD trajectory** as a geometric series |
 
 The library depends on NumPy alone. scikit-learn appears only as an
-**independent oracle** — in the test suite and in the parity benchmark
-(§4) — never inside the library, to cross-check posterior means, variances,
+**independent oracle**, in the test suite and in the parity benchmark
+(§4), never inside the library, to cross-check posterior means, variances,
 and marginal likelihoods against.
 
 ### Kernels set the prior
 
 Before any data is seen, a GP *is* its kernel. Drawing sample paths from the
-zero-mean prior — Cholesky-factor $K = k(X,X)$ and map standard normals,
-$Lz \sim \mathcal N(0, K)$ (`gp.gp.sample_prior`) — shows what each kernel
+zero-mean prior (Cholesky-factor $K = k(X,X)$ and map standard normals,
+$Lz \sim \mathcal N(0, K)$ (`gp.gp.sample_prior`)) shows what each kernel
 assumes about the unknown function. Same lengthscale and variance throughout,
 so only the kernel *family* changes:
 
@@ -82,7 +82,7 @@ The Matérn family is a smoothness dial: $\nu=\tfrac12$ gives continuous but
 nowhere-differentiable paths (Ornstein–Uhlenbeck), $\nu=\tfrac32$ once-
 differentiable, $\nu=\tfrac52$ twice-differentiable, and the RBF (the
 $\nu\to\infty$ limit) infinitely smooth. The Periodic kernel's draws repeat
-exactly — the same construction that lets the CO₂ model above extrapolate a
+exactly, the same construction that lets the CO₂ model above extrapolate a
 seasonal cycle. Derivations of the smoothness ladder are in
 [`theory/derivations.md`](theory/derivations.md) §5.
 
@@ -93,7 +93,7 @@ seasonal cycle. Derivations of the smoothness ladder are in
 Three checks with known answers.
 
 **Calibration across all levels.** On 40 functions drawn from a known Matérn
-prior, the posterior z-scores on held-out latents should be standard normal —
+prior, the posterior z-scores on held-out latents should be standard normal,
 so nominal $q$% intervals should cover $q$% of points, *for every* $q$, not
 just 95%. They do; the reliability curve tracks the diagonal.
 
@@ -114,20 +114,20 @@ over 8 replicate datasets recovers them:
 <p align="center"><img src="figures/calibration.png" width="360"><img src="figures/lml_surface.png" width="440"></p>
 
 *Left: credible intervals mean what they say. Right: the evidence surface over
-$(\log\ell, \log\sigma_n^2)$ with the Adam path climbing to the truth — the
+$(\log\ell, \log\sigma_n^2)$ with the Adam path climbing to the truth: the
 fit-vs-complexity tradeoff made visible.*
 
 ### 2. Real data: Mauna Loa CO₂ (`experiments/co2.py`)
 
 The classic GP demonstration (Rasmussen & Williams 2006, §5.4.3): the kernel
-is *read off the physics* — a smooth rising trend, an annual cycle whose shape
+is *read off the physics* (a smooth rising trend, an annual cycle whose shape
 drifts slowly, medium-term irregularity belonging to no single scale, and
-short-term correlated weather — because independent additive processes add
+short-term correlated weather) because independent additive processes add
 their kernels:
 
 $$k = \underbrace{\text{RBF}}_{\text{trend}} + \underbrace{\text{Periodic}\times\text{RBF}}_{\text{drifting season}} + \underbrace{\text{RationalQuadratic}}_{\text{medium-term}} + \underbrace{\text{Matérn-}3/2}_{\text{short-term}} \;(+\ \sigma^2).$$
 
-The seasonal **period is frozen at exactly 1 year** — known physics, and a
+The seasonal **period is frozen at exactly 1 year**, known physics, and a
 numerical necessity: near a phase mismatch the periodic log-period gradient is
 $\sim\!10^3$ at init, which destabilized Adam and made an earlier free-period
 run diverge and fall back to its initialization. With the period pinned, the
@@ -144,7 +144,7 @@ held-out 2015–2026 months (11.4 years the model never sees):
 
 | model | LML: init → best | held-out RMSE | 95% coverage | trend $\ell$ |
 |---|---|---|---|---|
-| hand-set init (no optimization) | — | **2.46 ppm** | **0.97** | 40 yr |
+| hand-set init (no optimization) | - | **2.46 ppm** | **0.97** | 40 yr |
 | ML-II, trend + season + short | −177.2 → −170.9 | 8.05 ppm | 0.09 | 21 yr |
 | ML-II, + RationalQuadratic | −184.8 → **−154.7** | 3.19 ppm | 0.32 | 107 yr |
 | ML-II, + RBF *(control)* | −184.7 → −161.3 | 3.22 ppm | 0.36 | 109 yr |
@@ -157,14 +157,14 @@ lengthscale, so the shorter one undershoots a decade of continued rise.
 
 That diagnosis is a claim about mechanism, so it can be tested, and R&W's own
 CO₂ kernel supplies the test: it carries a fourth, medium-term term that this
-one lacked. Wire one in and the evidence's preference **reverses** — it now
-wants a trend of 107 yr, *longer* than the hand-set 40 — while the hold-out
+one lacked. Wire one in and the evidence's preference **reverses**: it now
+wants a trend of 107 yr, *longer* than the hand-set 40, while the hold-out
 RMSE falls 2.5×, 8.05 → 3.19 ppm. The mean reversion was the mechanism, and it
 is now measured rather than argued.
 
 **But it is not RationalQuadratic's heavy tail that fixes it, which is what
 this experiment was run to show.** Put an ordinary RBF in the same slot with
-the same init and the hold-out lands at 3.22 ppm — 1% from RQ's 3.19, with
+the same init and the hold-out lands at 3.22 ppm, 1% from RQ's 3.19, with
 nearly the same trend (109 yr against 107). What the model was missing was a
 medium-term component of *any* shape: something to absorb structure at a few
 years that was otherwise being paid for out of the trend's lengthscale. The
@@ -185,11 +185,11 @@ against a nominal 0.95). Reported as measured, not tuned to the held-out set. (T
 predicted only the first half of that.)
 
 The 2040 forecast at the top of this README uses the RationalQuadratic
-composite — the better model on both criteria that were actually measured.
+composite, the better model on both criteria that were actually measured.
 
 #### Building that kernel, step by step
 
-The composite above is not a black box — it is four physical assumptions, each
+The composite above is not a black box: it is four physical assumptions, each
 one a kernel, combined with `+` and `×`. Two composition rules are all you
 need, both a consequence of what a kernel *is* (a covariance):
 
@@ -226,7 +226,7 @@ kernel = trend + seasonal + medium + short  # Sum of (RBF, Product, RQ, Matern)
 ```
 
 The tree carries its own free-parameter bookkeeping, so ML-II optimizes it
-without you tracking indices — `Sum`/`Product` split the flat `theta` vector by
+without you tracking indices: `Sum`/`Product` split the flat `theta` vector by
 each child's `n_params`, and a `fixed=` parameter simply disappears from the
 count:
 
@@ -244,14 +244,14 @@ product:
 at a **half-year** gap the annual cycle is in antiphase, so its covariance
 collapses (`4.0 → 1.22`); at a **full year** it is back in phase (`≈ 4.0`); and
 even **ten years** apart it is still `≈ 3.98`, because the RBF envelope
-($\ell=90$ yr) has barely decayed — that is precisely "same-shaped season,
+($\ell=90$ yr) has barely decayed. That is precisely "same-shaped season,
 drifting by a hair per decade." The `short` Matérn, by contrast, falls from
 `0.24` at one year to `0.017` at three: weather, not climate. And `medium` is
 the one to read at long lag, because that is the whole reason for a scale
-mixture — `0.66 → 0.50` at a year, `0.094` at five, and still `0.0115` at
+mixture: `0.66 → 0.50` at a year, `0.094` at five, and still `0.0115` at
 **twenty**, where an RBF with the same variance and lengthscale is at
 $e^{-139}$. Add them and you have a prior that already *looks like* the data
-before a single hyperparameter is optimized — which is why the hand-set kernel
+before a single hyperparameter is optimized, which is why the hand-set kernel
 forecasts as well as it does (§2).
 
 ### 3. Wide networks *are* Gaussian processes (`experiments/ntk_experiments.py`)
@@ -264,7 +264,7 @@ $\mathrm{NNGP} = 2\kappa_1$, and training dynamics are governed by the
 $\mathrm{NTK} = 2\kappa_1 + 2\kappa_0\,(x{\cdot}x')$.
 
 **Outputs Gaussianize as width grows.** The finite net's output distribution
-approaches the NNGP — its *variance* matches at any width (to $\le0.3\%$
+approaches the NNGP: its *variance* matches at any width (to $\le0.3\%$
 here), but *Gaussianity* only arrives at rate $1/m$, visible as excess
 kurtosis decaying:
 
@@ -333,7 +333,7 @@ intervals should cover 95% *in every region*:
 | homoscedastic | 1.000 (over-covers) | 0.866 (under-covers) | 0.230 |
 | heteroscedastic | 0.960 | 0.965 | **0.013** |
 
-The single-noise fit splits the difference — too conservative on the left,
+The single-noise fit splits the difference: too conservative on the left,
 overconfident on the right; the two-stage fit tracks the true noise and is
 well-calibrated across the domain (robust across seeds).
 
@@ -356,7 +356,7 @@ start ($\ell_0=\ell_1=1$):
 
 $x_1$'s lengthscale is driven **157× larger**, so $1/\ell_1 \approx 0$: the
 prediction becomes invariant to $x_1$ (the three $x_1$-slices below coincide).
-Decoupling the axes also raises the evidence — ARD log-marginal-likelihood
+Decoupling the axes also raises the evidence: ARD log-marginal-likelihood
 **77.2** vs the isotropic RBF's **13.8** on the same data, because one shared
 lengthscale cannot be both short enough for $x_0$'s wiggle and long enough to
 ignore $x_1$.
@@ -377,7 +377,7 @@ isotropic RBF by ML-II, and predict on a dense grid:
 | posterior sd, near data → gaps/edges | **0.019 → 0.113** |
 
 The point is the third row (panel **c**): a GP does not just interpolate, it
-reports *where it is guessing* — the standard deviation collapses at each
+reports *where it is guessing*: the standard deviation collapses at each
 observation and swells in the gaps and past the domain edges, relaxing toward
 the prior. That is the uncertainty a plain interpolator cannot give you.
 
@@ -387,7 +387,7 @@ the prior. That is the uncertainty a plain interpolator cannot give you.
 
 Every kernel above is **stationary**: $k(x,x')$ depends only on $x-x'$, so one
 lengthscale governs the whole input space. The **Gibbs (1997) kernel** relaxes
-that — let $\ell(x)$ vary with the input, and
+that: let $\ell(x)$ vary with the input, and
 
 $$k(x,x') = \sigma_f^2 \sqrt{\frac{2\,\ell(x)\ell(x')}{\ell(x)^2+\ell(x')^2}}
 \;\exp\!\Big(\frac{-(x-x')^2}{\ell(x)^2+\ell(x')^2}\Big)$$
@@ -398,7 +398,7 @@ lengthscale. With $\ell$ constant it equals 1 and the whole thing collapses to
 the RBF exactly (tested). We take $\ell(x) = e^{a+bx}$, so the tilt $b$ is
 learned by ML-II like any other hyperparameter.
 
-The target is a **chirp**, $y=\sin(x^3)+\varepsilon$ on $[0,2.2]$ — nearly flat
+The target is a **chirp**, $y=\sin(x^3)+\varepsilon$ on $[0,2.2]$: nearly flat
 on the left, oscillating hard on the right, a ~20× spread of local lengthscale
 inside one dataset. ML-II recovers exactly that ($n=60$):
 
@@ -407,7 +407,7 @@ inside one dataset. ML-II recovers exactly that ($n=60$):
 | RBF (stationary) | $\ell = 0.183$, one number for the whole domain | 23.97 |
 | **Gibbs** | $\ell(0)=1.55 \to \ell(2.2)=0.13$ (**11.8×** range) | **32.34** (**+8.4 nats**) |
 
-**But does it predict better? Only when data is scarce** — and this is the
+**But does it predict better? Only when data is scarce**, and this is the
 honest part. The evidence prefers Gibbs at every sample size, but a stationary
 RBF is not helpless: it copes by picking the *short* lengthscale the rough
 region demands ($0.18$, versus the $1.55$ the smooth region wants) and then
@@ -428,19 +428,19 @@ the two smooth-region RMSEs are 0.001 and 0.003 apart; at $n=40$ they are 0.023
 apart, and the Gibbs kernel cuts smooth-region RMSE by ~18%.
 
 Scope, honestly: $\ell(x)=e^{a+bx}$ is *monotone*, which is the right shape for
-a chirp and the wrong one for (say) a single localized bump. A richer $\ell(\cdot)$
-— a second GP on $\log \ell$, as in Paciorek & Schervish (2004) — is the natural
+a chirp and the wrong one for (say) a single localized bump. A richer $\ell(\cdot)$,
+a second GP on $\log \ell$, as in Paciorek & Schervish (2004), is the natural
 extension and is **not** implemented here. 1D input only.
 
 <p align="center"><img src="figures/gibbs_kernel.png" width="1000"></p>
 
 ### 9. ML-II is non-convex: multi-start beats multimodal evidence (`experiments/multistart.py`)
 
-Every result above sets the kernel by ML-II — maximizing the log marginal
+Every result above sets the kernel by ML-II, maximizing the log marginal
 likelihood over the hyperparameters. That objective is **not convex**, and in the
 standard case it is genuinely **multimodal** (Rasmussen & Williams 2006, Fig.
 5.5): a sparse, wiggly dataset admits two competing explanations, each a local
-optimum of the evidence —
+optimum of the evidence:
 
 - **signal**: a short lengthscale with almost no observation noise (the function
   really wiggles), versus
@@ -448,7 +448,7 @@ optimum of the evidence —
   measurement error around a near-constant mean).
 
 A single gradient ascent commits to whichever basin its initialization sits in.
-On a 12-point set the two basins are decisively unequal — but a naive
+On a 12-point set the two basins are decisively unequal, but a naive
 long-lengthscale start lands in the *worse* one:
 
 | fit | lengthscale $\ell$ | noise $\sigma^2$ | log evidence |
@@ -458,8 +458,8 @@ long-lengthscale start lands in the *worse* one:
 | **multi-start** (from the noise init) | 1.285 | ~0 | **−5.40** |
 
 `gp.optimize.maximize_lml_multistart` runs Adam ML-II from several log-space
-initializations — the model's own parameters plus draws sampled uniformly in a
-log-space box (the same strategy as scikit-learn's `n_restarts_optimizer`) — and
+initializations, the model's own parameters plus draws sampled uniformly in a
+log-space box (the same strategy as scikit-learn's `n_restarts_optimizer`), and
 keeps the highest-evidence fit. Started in the noise basin, it still recovers the
 signal optimum (+8.3 nats): the two short-$\ell$ rows are separate Adam runs
 from different initializations, so they land 0.002 apart in $\ell$ and 0.0003
@@ -478,7 +478,7 @@ given up and called everything noise.
 Everything above is the *exact* GP, and every one of its costs is a cost of the
 $n \times n$ Gram matrix. **Bochner's theorem** says a continuous stationary
 kernel is positive definite exactly when it is the Fourier transform of a
-finite non-negative measure — so, normalized, $k(x-x') = \sigma_f^2\,
+finite non-negative measure; so, normalized, $k(x-x') = \sigma_f^2\,
 \mathbb E_{w\sim p}[\cos(w\cdot(x-x'))]$ for the kernel's *spectral density*
 $p(w)$, and for the RBF that density is exactly $\mathcal N(0, \ell^{-2}I)$
 (short lengthscale $\Rightarrow$ wide band of frequencies). A kernel written
@@ -491,8 +491,8 @@ and the kernel becomes an explicit inner product in $\mathbb R^D$. The cos/sin
 pairing rather than Rahimi & Recht's $\cos(w\cdot x + b)$ is a real choice:
 both are unbiased, but paired has strictly lower variance for the RBF (proved
 in [`theory/derivations.md`](theory/derivations.md) §8.2, and measured), and
-$z(x)\cdot z(x) = \sigma_f^2$ holds **exactly** — per frequency, by
-$\cos^2+\sin^2=1$ — so the prior variance carries no Monte Carlo noise at all.
+$z(x)\cdot z(x) = \sigma_f^2$ holds **exactly** (per frequency, by
+$\cos^2+\sin^2=1$), so the prior variance carries no Monte Carlo noise at all.
 
 With the map fixed, the model is *not* an approximate GP: it is the exact GP of
 the finite-rank kernel $k_D(x,x') = z(x)\cdot z(x')$, done in weight space at
@@ -515,7 +515,7 @@ dimension. Four times the features buys twice the accuracy:
 posterior mean spanning $\pm 1.52$.) 256× the features bought **13.5×** the
 kernel accuracy where the rate predicts 16×. That exchange rate is the honest
 summary of the method: RFF is a tool for making $n$ large, not for making error
-small — and at $D=16$ the *spread over draws* reaches 0.93, i.e. a bad draw of
+small, and at $D=16$ the *spread over draws* reaches 0.93, i.e. a bad draw of
 eight frequencies is simply a bad model.
 
 **The payoff.** Cubic versus linear in $n$, so the curves cross and then
@@ -529,7 +529,7 @@ separate (fit + predict, same machine, $D = 512$):
 | 4000 | 1.19 s | 0.020 s | 59× | 9.2e−3 |
 | 8000 | 8.36 s | 0.033 s | **252×** | 4.4e−3 |
 
-**What breaks — variance starvation.** A rank-$D$ model has $D$ degrees of
+**What breaks: variance starvation.** A rank-$D$ model has $D$ degrees of
 freedom in total. Once $n \gg D$ the data pins essentially all of them and the
 posterior variance collapses where an exact GP correctly widens. With
 $n = 3000$ and a gap in $\lvert x\rvert < 1.2$, the exact posterior sd at the
@@ -538,7 +538,7 @@ gap centre is **0.97**, and RFF loses roughly half of it at $D = 64$
 
 | | sd at the gap centre, median of 9 feature draws | range over the draws | max mean error *in the gap* | …*where the data are* |
 |---|---|---|---|---|
-| exact GP | 0.97 | — | — | — |
+| exact GP | 0.97 | - | - | - |
 | $D = 2048$ | 0.954 &nbsp;(0.99×) | [0.922, 0.960] | 0.129 | 0.006 |
 | $D = 64$ | 0.505 &nbsp;(0.52×) | **[0.088, 0.635]** | 0.527 | 0.009 |
 
@@ -547,11 +547,11 @@ both found by re-measuring it against a second approximation:
 
 - **The error bar.** This section previously reported $D = 64$ giving **0.088**,
   a tenth of the honest uncertainty. That is a real fit, but it is
-  `default_rng(0)` — and across nine draws of the feature map it is the *worst*
+  `default_rng(0)`, and across nine draws of the feature map it is the *worst*
   of the nine, against a median of 0.505. At $D = 64$ the frequencies are few
   enough that which ones come up matters more than $D$ does: the spread runs
   7×, while at $D = 2048$ the same nine draws span only 0.922–0.960. The
-  qualitative claim survives and the digits did not — even the best draw is 34%
+  qualitative claim survives and the digits did not: even the best draw is 34%
   below exact, and no draw is close.
 - **The mean.** This section previously said "the mean is still fine there".
   It is not: split by region, the median $D = 64$ draw is off by **0.527** in
@@ -568,7 +568,7 @@ same gap.
 <p align="center"><img src="figures/rff.png" width="960"></p>
 
 One consequence worth stating plainly: `RFFMap` exposes no gradients, so ML-II
-cannot be run through it as written — the frequencies are drawn *from* a
+cannot be run through it as written: the frequencies are drawn *from* a
 density that depends on $\ell$. Fit the exact GP's hyperparameters first (on a
 subset if $n$ is large), then build the map at those values.
 
@@ -579,7 +579,7 @@ route keeps the model exactly and approximates the *posterior*: summarize $f$
 through $M$ inducing variables $u = f(Z)$ at locations $Z$ you choose
 (Titsias 2009; derived in [`theory/derivations.md`](theory/derivations.md) §9,
 implemented in [`gp/sparse.py`](gp/sparse.py)). Augmenting the model with $u$
-changes nothing — it is the same GP evaluated at $M$ more inputs — so with the
+changes nothing (it is the same GP evaluated at $M$ more inputs), so with the
 variational $q(u)$ collapsed to its optimum, the log evidence acquires a lower
 bound
 
@@ -588,11 +588,11 @@ $$F = \log \mathcal N(y \mid 0,\, Q_{ff} + \sigma^2 I) - \tfrac{1}{2\sigma^2}\op
 The first term is the older DTC approximation; the trace term is the penalty
 for an inducing set that fails to explain $f$, and it is what makes $F$ a
 *bound*. That is not decoration: the DTC term alone measures **above** the exact
-evidence (296.28 against 292.91 at $M = 16$, $n = 400$ — a test, not a remark),
+evidence (296.28 against 292.91 at $M = 16$, $n = 400$; a test, not a remark),
 so dropping the trace does not give a looser bound, it gives something that is
 not a bound at all.
 
-Two questions follow. How large must $M$ be? And is optimizing $Z$ worth it —
+Two questions follow. How large must $M$ be? And is optimizing $Z$ worth it,
 which the bound licenses, because $Z$ are variational parameters rather than
 model parameters, so more of them cannot overfit the way a free hyperparameter
 would. The target is deliberately two-scale, $\sin(1.1x) + 0.6\sin(5x)$ for
@@ -612,18 +612,18 @@ every row below is a gap measured *below* that ceiling.
 | 32 | 0.00 | 0.0001 | 0.0000 | 0.11 | 0.0019 | 0.0017 |
 | 64 | 1.6e−06 | 0.0000 | 0.0000 | 4.0e−06 | 0.0000 | 0.0000 |
 
-The gap is monotone in $M$ and never negative in either arm — the bound
+The gap is monotone in $M$ and never negative in either arm: the bound
 behaving as derived. Optimizing $Z$ is worth **1.3–2× in inducing points**
 (optimized $M{=}8$ matches frozen $M{=}12$, optimized 32 matches frozen 48) for
 4% more wall clock: 1.20 s against 1.15 s per fit, 400 Adam steps each. And the
-transferable answer to "how large must $M$ be" is not a count but a spacing —
+transferable answer to "how large must $M$ be" is not a count but a spacing:
 what matters is how finely $Z$ sample the *kernel*, and the gap collapses at
 about **0.7 fitted lengthscales** between neighbours ($M{=}24$: 0.76 $\ell$,
 gap 1.4 nats; $M{=}32$: 0.61 $\ell$, gap 0.00).
 
 **Two things this experiment was written to show, and did not.**
 
-- **Posterior error is not monotone in $M$** — in either arm. The optimized
+- **Posterior error is not monotone in $M$**, in either arm. The optimized
   arm's sd error rises at $M = 12$ and again at 64; the frozen arm's at 4 and
   12. Nothing is broken: each $M$ is a *separate* joint ML-II fit, so the
   quantity that is monotone is the bound, which brackets one fixed number from
@@ -632,17 +632,17 @@ gap 1.4 nats; $M{=}32$: 0.61 $\ell$, gap 0.00).
   converged" are different claims.
 - **The inducing points do not cluster where the function is hard.** Against a
   5× frequency ratio, the $M = 64$ optimum puts 36 of 64 (56%) in the fast half
-  at a median spacing 1.15× denser — real, and far too weak to be the story. A
+  at a median spacing 1.15× denser: real, and far too weak to be the story. A
   control settles it: redraw the data 3:1 toward the *slow* half, leaving the
   function alone (the exact GP still fits $\ell = 0.4083$), and the sign
-  reverses — 25 of 64 (39%) in the fast half, 1.71× denser where the **data**
+  reverses: 25 of 64 (39%) in the fast half, 1.71× denser where the **data**
   are. Density outweighs difficulty.
 
 The natural explanation for that second one is wrong, and finite differences
 say so. The tempting story is that $Z$ chase data because the trace penalty is a
 sum of conditional variances at the *training inputs* and never looks at $y$.
 But split $\partial F/\partial Z$ into its two terms at the quantile init and
-the $y$-blind trace contributes 92.37 against the $y$-aware DTC term's 419.95 —
+the $y$-blind trace contributes 92.37 against the $y$-aware DTC term's 419.95,
 the two summing to the analytic gradient to 1.1e−06, which is the check that
 the split is real. Most of the force moving $Z$ is the part that *is* looking at
 the data. The hypothesis this measurement was written to confirm is the one it
@@ -656,8 +656,8 @@ FITC (Snelson & Ghahramani 2006) differs from the bound above in exactly one
 move. Where VFE *penalizes* the shortfall $K_{ff} - Q_{ff}$ with a trace, FITC
 *absorbs* its diagonal into the likelihood, giving every training point its own
 extra noise $\Lambda_{ii} = k_{ii} - q_{ii}$. So both are one implementation
-over a general observation diagonal $D$ — $\sigma^2 I$ for VFE,
-$\Lambda + \sigma^2 I$ for FITC — sharing the factorization, the predictive
+over a general observation diagonal $D$ ($\sigma^2 I$ for VFE,
+$\Lambda + \sigma^2 I$ for FITC), sharing the factorization, the predictive
 equations and the gradient contraction, with only the noise block branching.
 `SGPR(..., method="fitc")` is the whole difference. Both are finite-difference
 checked over 7 kernels in 1D and 2D, and at $Z = X$ both reproduce
@@ -681,36 +681,36 @@ at $0.0918 \pm 0.0093$ with coverage 0.959 and NLPD 0.266):
 | 40 | FITC | 0.0567 ± 0.0157 | 5.481 | 0.968 | 0.933 | 0.314 |
 
 VFE at $M = 20$ recovers the exact GP's ML-II noise to four decimals and drives
-its shortfall to zero. FITC's shortfall *rises* with $M$ — 8.7, 10.4, still 5.5
-at $M = 40$ — because nothing charges it for the shortfall; $\Lambda$ pays. What
+its shortfall to zero. FITC's shortfall *rises* with $M$ (8.7, 10.4, still 5.5
+at $M = 40$) because nothing charges it for the shortfall; $\Lambda$ pays. What
 that costs is calibration: at $M = 20$, held-out coverage 0.880 against a
 nominal 0.95, and NLPD 0.611 against the exact GP's 0.266.
 
 **Two results here were not the expected ones.**
 
 - **"FITC drives the noise toward zero" is a tail, not the typical fit.** The
-  cell means are a 1.6–3.2× underestimate — a bias, not a collapse. The
+  cell means are a 1.6–3.2× underestimate: a bias, not a collapse. The
   collapse is real but lives in individual fits: 2 of 20 clumped fits land below
   a fifth of the truth (worst **0.00129**, 1.4% of $\sigma^2$), and 0 of 20 on
   the uniform control. Quoting the mean alone would hide the failure mode;
   quoting the worst case alone would overstate how often it happens.
 - **The sign of the variance error depends on where you measure it.** At
   $M = 20$ clumped, FITC's predictive sd is 0.956× exact on held-out *data* and
-  1.215× exact on a uniform grid over the same domain — too narrow where the
+  1.215× exact on a uniform grid over the same domain: too narrow where the
   data are, too wide between them. That is precisely what a per-point noise term
   should do, and it means "FITC is overconfident" is not a well-defined number
   without saying where.
 
 **The counterweight, because the uniform control is not a FITC-only story:**
 VFE's own bias runs the other way and is larger at small $M$. On the uniform
-design at $M = 6$ it fits $\sigma^2 = 0.174$ — 1.9× the truth — with a
+design at $M = 6$ it fits $\sigma^2 = 0.174$ (1.9× the truth) with a
 predictive sd 1.37× exact. VFE cannot hide unexplained signal in $\Lambda$, so
 it books it as noise. Being too conservative is the safe method's failure mode,
 and the trace penalty is what buys it back as $M$ grows (0.750 → 0.004).
 
 One last practical difference: FITC's objective is **not a bound in either
-direction** — 253 nats below the exact evidence at $M = 16$ and 1.1 nats above
-it at $M = 32$, both tested — so unlike $F$ it cannot be read as a certificate
+direction** (253 nats below the exact evidence at $M = 16$ and 1.1 nats above
+it at $M = 32$, both tested), so unlike $F$ it cannot be read as a certificate
 of how much evidence the approximation gave up.
 
 <p align="center"><img src="figures/fitc.png" width="900"></p>
@@ -718,12 +718,12 @@ of how much evidence the approximation gave up.
 ### 13. Two ways to spend a rank budget (`experiments/rff_vs_sparse.py`)
 
 §10 and §11 are two routes to the same $O(nR^2)$: RFF approximates the kernel,
-SGPR approximates the posterior. They differ in **where the rank goes** — RFF
+SGPR approximates the posterior. They differ in **where the rank goes**: RFF
 picks $R$ global sinusoids from the spectral density before seeing the data;
 SGPR picks $R$ local basis functions $k(\cdot, z_m)$ sited on the input space.
 So put them in the same gap and see which spends the budget better.
 
-The setup is *imported* from `rff.py` rather than restated — same target, same
+The setup is *imported* from `rff.py` rather than restated: same target, same
 $n = 3000$, same gap in $\lvert x\rvert < 1.2$, same kernel hyperparameters in
 every arm, 5 datasets × 9 feature draws. **$Z$ is
 never optimized**: it is placed at the data quantiles and left alone, so nothing
@@ -740,7 +740,7 @@ below is a tuned method beating an untuned one.
 | 2048 | 0.954 &nbsp;[0.919, 0.962] | 0.9655 | 0.9655 |
 
 **Matched rank is not matched cost, and the two disagree.** Per unit of rank
-RFF is *cheaper* — 2.4× at $R = 2048$, up to 25× at small $R$ — because SGPR
+RFF is *cheaper* (2.4× at $R = 2048$, up to 25× at small $R$) because SGPR
 pays $nM$ kernel evaluations and two triangular solves where RFF pays one
 matrix product. Judge instead by the cost to reach a fixed accuracy, and
 require accuracy in **both moments**: the error bar within 5% of exact *and*
@@ -748,27 +748,27 @@ the posterior mean within 5% of the signal's span everywhere.
 
 | | error bar only | mean only | both | cost |
 |---|---|---|---|---|
-| RFF | $R = 1024$ | never | **never** | — |
+| RFF | $R = 1024$ | never | **never** | - |
 | SGPR, quantile $Z$ | $R = 4$ | $R = 32$ | **$R = 32$** | 0.0043 s = 0.9% of the exact GP |
 
 RFF never gets there at any rank in the sweep: its in-gap mean error is still
 0.201 at $R = 2048$, having fallen only 3.1× over a 32× rank increase, while
 its error outside the gap is 0.006. Both halves of the criterion are load-
 bearing, and the reason is in the SGPR row: at $R = 4$ SGPR reports the gap sd
-as 1.0000, inside 5% of exact — but only because $Q_{**}\approx 0$ there, so it
+as 1.0000, inside 5% of exact, but only because $Q_{**}\approx 0$ there, so it
 has returned the *prior*. It is right about the error bar the way a model that
 knows nothing is right, and its mean is off by 1.35. Scoring the error bar
 alone would reward whichever method degrades toward the prior fastest.
 
 **The counterweight: this is a result about placement, not about inducing
 points.** Swap the data quantiles for a blind uniform grid over the domain and
-SGPR loses the error bar too — sd **0.371** at $M = 12$ against the exact
+SGPR loses the error bar too: sd **0.371** at $M = 12$ against the exact
 0.9655, a 2.6× overconfidence, with a worst deficit of $-0.66$ across the grid.
 The mechanism is in the decomposition
 $\mathrm{var}(x_*) = [k_{**} - Q_{**}] + [K_{*u}\Sigma^{-1}K_{u*}]$ (§9.8): the
 first bracket is a *margin* that only exists where $x_*$ is far from every $z$.
 A grid puts an inducing point at $x = 0.364$, inside the empty region, which
-spends the margin — 0.093 there against 0.999 for quantile $Z$ — and hands the
+spends the margin (0.093 there against 0.999 for quantile $Z$) and hands the
 band to a $q(u)$ that the data *outside* the gap has over-determined.
 
 | $Z$ rule | nearest $z$ | margin $k_{**}-Q_{**}$ | $K_{*u}\Sigma^{-1}K_{u*}$ | sd |
@@ -778,15 +778,15 @@ band to a $q(u)$ that the data *outside* the gap has over-determined.
 
 RFF is still worse than the blind grid at every matched rank, which is the
 honest bound on how far this reaches. The usable summary: a placement rule that
-follows the *data* — quantiles, or a random subset of $X$ — keeps the error bar
+follows the *data* (quantiles, or a random subset of $X$) keeps the error bar
 for free, and one that follows the *domain* does not.
 
 <p align="center"><img src="figures/rff_vs_sparse.png" width="960"></p>
 
 ### 14. What it all costs, measured (`experiments/cost_scaling.py`)
 
-Every section above quoted a complexity — $O(n^3)$ and $O(n^2)$ for the exact
-GP, $O(nM^2)$ and $O(nM)$ for SGPR — and none of them measured one. This does:
+Every section above quoted a complexity ($O(n^3)$ and $O(n^2)$ for the exact
+GP, $O(nM^2)$ and $O(nM)$ for SGPR), and none of them measured one. This does:
 wall clock, peak memory, and the exponents they actually scale at, one
 subprocess per cell (peak RSS is a high-water mark and cannot be reset in
 process). Memory is reported twice on purpose. **NumPy bytes** is the peak of
@@ -799,26 +799,26 @@ backed, which is what decides whether a fit runs at all.
 | 1000 | 0.012 | 32 MB | 24 MB | 0.0027 | 5.8 MB | 4.6× |
 | 4000 | 0.363 | 407 MB | 384 MB | 0.0087 | 14.5 MB | 42× |
 | 8000 | 1.603 | 1.58 GB | 1.54 GB | 0.0167 | 25.2 MB | 96× |
-| 16000 | 13.81 | 5.20 GB | — | 0.0342 | 45.8 MB | **404×** |
-| 128000 | — | — | — | 0.351 | 338 MB | — |
+| 16000 | 13.81 | 5.20 GB | - | 0.0342 | 45.8 MB | **404×** |
+| 128000 | - | - | - | 0.351 | 338 MB | - |
 
 **The exponents, and why two of them miss.** Fitted over the tail
 ($n \ge 2000$): exact time $n^{2.64}$ against a theoretical 3, exact memory
-$n^{1.87}$ against 2 — and NumPy bytes exactly $n^{2.00}$. SGPR gives
+$n^{1.87}$ against 2, and NumPy bytes exactly $n^{2.00}$. SGPR gives
 $n^{1.04}$ and $n^{0.99}$. The two that miss are not rounding, and the script
 prints what is behind them rather than asserting constants:
 
 - The *time* exponent is still climbing. The local exponent between
-  consecutive sizes runs 1.66, 2.04, 2.85, 2.14, 3.11 — the sweep only reaches
+  consecutive sizes runs 1.66, 2.04, 2.85, 2.14, 3.11: the sweep only reaches
   the asymptotic regime at the top, because the $O(n^2)$ kernel evaluation is
   still 22% of the fit at $n = 8000$. Cholesky does not overtake it until
   $n = 4000$.
 - The *RSS* exponent misses because RSS counts touched pages rather than
-  requested bytes — and, it turns out, misses by a different amount every time.
+  requested bytes, and, it turns out, misses by a different amount every time.
 
 **The RSS column does not reproduce, and that is worth more than the column
 was.** Re-running this script five times on one idle machine put the $n=16000$
-peak at 4.15, 4.46, 5.20, 5.46 and 5.89 GB — a **42% spread** — with the
+peak at 4.15, 4.46, 5.20, 5.46 and 5.89 GB, a **42% spread**, with the
 fitted exponent landing anywhere in $[1.75, 1.92]$ and the resident/requested
 ratio at $n = 8000$ running 0.93 to 1.03. Every NumPy-bytes figure was
 bit-identical across all five. That is the allocator and the page cache, not the algorithm:
@@ -831,23 +831,23 @@ not by reading it.
 **The peak is three copies of the Gram matrix, exactly, and the Cholesky owns
 two of them.** Traced at $n = 2400$: `sqdist` alone 2.00 × $8n^2$,
 `kernel(X, X)` 2.00, `np.linalg.cholesky` given $K$ 2.00 (its private working
-copy plus its output), and a whole `fit` 3.00 — $K$ alive while LAPACK
+copy plus its output), and a whole `fit` 3.00: $K$ alive while LAPACK
 factorizes a copy of it. The obvious economy, adding the noise diagonal in
 place instead of building an $n \times n$ matrix to hold $n$ numbers, was tried
 and **is not in the code**: the traced NumPy peak is *identical* with and
 without it, because that allocation reaches 3 copies at its own moment too.
 (The two peak-RSS readings were 1578.2 and 1578.5 MB. That pair is not the
-evidence — a 0.3 MB gap sits far inside the run-to-run spread above and could
+evidence: a 0.3 MB gap sits far inside the run-to-run spread above and could
 not have resolved a real change either way. The deterministic column is what
 settles it.) Getting below 3 needs an in-place Cholesky, which NumPy does not
 expose.
 
 **The wall.** The largest exact fit run here is $n = 16000$: 13.8 s and, on
 that run, 5.20 GB resident. Everything past it is extrapolation and is labelled
-as such — but extrapolated from **what NumPy requests**, not from what the OS
+as such, but extrapolated from **what NumPy requests**, not from what the OS
 backed, precisely because of the paragraph above. The requested law is not
 fitted so much as confirmed: $24.1 \, n^{2.00}$ bytes at $r^2 = 1.0000$, which
-is $3 \times 8n^2$ — three copies of the Gram matrix, the constant the
+is $3 \times 8n^2$: three copies of the Gram matrix, the constant the
 paragraph above traces. It reaches this machine's 17.2 GB at
 $n \approx 26{,}800$ and would want 240 GB at $n = 10^5$. That is the real end
 of the exact GP: not a gradual slowdown but a fit that does not start.
@@ -861,12 +861,12 @@ $16n^2$ rather than $24n^2$ there and arrives a factor of $\sqrt{3/2}$ later.
 `cost_scaling.py` fits the prefactor rather than assuming it, so it reports
 whichever is true where it runs; the test asserts the $n^2$ law and a copy
 count in $\{2, 3\}$, which is what actually holds in both. "Deterministic"
-turned out to mean *across runs of one environment*, not across environments —
+turned out to mean *across runs of one environment*, not across environments,
 which is still far better than RSS, and is worth stating precisely rather than
 leaving as a word.
 
 **The crossover, in the other direction.** SGPR at $M = 64$ is *dearer* than
-the exact GP below $n \approx 170$ — it still touches all $n$ points and then
+the exact GP below $n \approx 170$: it still touches all $n$ points and then
 does $M \times M$ algebra the exact fit does not.
 
 **In $M$, the theory is barely visible.** At $n = 16000$ the measured time
@@ -878,15 +878,15 @@ $k(Z, X)$, not flop-bound on the algebra the complexity is named after.
 And what the speed-up cost, on the same data: at $M = 64$ the bound is within
 $2.9 \times 10^{-5}$ nats of the exact log evidence at $n = 16000$, with
 posterior sd error $3 \times 10^{-6}$. That is a fact about a smooth 1D target
-with one lengthscale — §13 is the setting where the same $M$ is not nearly
+with one lengthscale; §13 is the setting where the same $M$ is not nearly
 enough, and it is the one to read this table against.
 
 <p align="center"><img src="figures/cost_scaling.png" width="960"></p>
 
 **One bug fell out of this.** `np.linalg.solve(L, B)` is not a triangular
 solve. NumPy exposes no triangular solver, so handing it a Cholesky factor runs
-a general LU with partial pivoting first — $\frac{2}{3}n^3$ flops, twice the
-Cholesky that produced the factor — to get what substitution gets in $n^2$.
+a general LU with partial pivoting first ($\frac{2}{3}n^3$ flops, twice the
+Cholesky that produced the factor) to get what substitution gets in $n^2$.
 `fit` did it twice and `predict` once, so the exact GP spent about four
 Choleskys re-factorizing a matrix it had already factorized. `gp/linalg.py`
 now does blocked forward and back substitution (all GEMM except a $64 \times 64$
@@ -900,7 +900,7 @@ block solve per block row), agreeing with the LU path to 3.6e-16:
 The same fix in `gp/sparse.py` and `gp/rff.py` is worth a third at the top of
 the rank sweep (SGPR $M = 1024$: 0.603 s → 0.393 s; RFF $D = 2048$: 0.670 s →
 0.477 s) and nothing at $M = 64$, since there the factor is small. Every
-number elsewhere in this README is unchanged — the suite, including the
+number elsewhere in this README is unchanged: the suite, including the
 scikit-learn parity oracle at 1e-8, passes untouched.
 
 ### 15. The same questions one dimension up (`experiments/sparse2d.py`)
@@ -916,13 +916,13 @@ the same object it was and the second axis adds dimension without adding
 structure. $n = 1600$.
 
 **The first thing that happens is that ML-II goes to the wrong optimum.**
-Carrying §11's initialization over unchanged — the ordinary act of reusing a
-script that works — lands the exact fit **1222 nats** below where every other
+Carrying §11's initialization over unchanged, the ordinary act of reusing a
+script that works, lands the exact fit **1222 nats** below where every other
 start lands:
 
 | init $(s^2, \ell, \sigma^2)$ | fitted $s^2$ | $\ell$ | $\sigma^2$ | log evidence |
 |---|---|---|---|---|
-| (0.5, **2.0**, 0.3) — §11's | 1.7607 | 1.8073 | 0.09499 | **−482.45** |
+| (0.5, **2.0**, 0.3), §11's | 1.7607 | 1.8073 | 0.09499 | **−482.45** |
 | (0.5, 0.5, 0.3) | 0.7535 | 0.5349 | 0.01021 | **739.71** |
 | (1.0, 0.3, 0.05) | 0.7535 | 0.5349 | 0.01021 | 739.71 |
 | (1.0, 1.0, 0.01) | 0.7535 | 0.5349 | 0.01021 | 739.71 |
@@ -944,7 +944,7 @@ to the exact log evidence in nats:
 | 128 | 1222.19 | 1171.38 | 1222.22 | **615.15** |
 | 256 | 481.23 | **176.67** | 382.85 | **54.03** |
 
-**k-means is the right 2D replacement** — 2.2× better than a uniform grid and
+**k-means is the right 2D replacement**: 2.2× better than a uniform grid and
 2.7× better than a random data subset at $M = 256$. (It is written from scratch
 in the experiment, Lloyd with k-means++ seeding and 10 restarts; scikit-learn is
 this repo's *test* oracle, not a dependency, so the tests compare the two on
@@ -955,20 +955,20 @@ $M \le 64$ every arm's gap sits at the basin separation itself, because the
 sparse model has the same choice of optimum and too few inducing points to
 represent the short lengthscale, so it takes the smooth one. Reading those rows
 as "a coarser approximation" would be wrong: they are fitting a different
-function. **Optimizing $Z$ is what escapes first** — at $M = 128$ it reaches 615
+function. **Optimizing $Z$ is what escapes first**: at $M = 128$ it reaches 615
 while all three frozen placements are still stuck at 1222. In 1D optimizing $Z$
 was worth 1.3–2× in inducing points; here it is worth the difference between
 resolving the signal and calling it noise.
 
 **The density-over-difficulty result cannot be settled here, and finding out why
-is the more useful answer.** The raw numbers look like a clean reproduction —
+is the more useful answer.** The raw numbers look like a clean reproduction:
 the 3:1 skew toward the slow half moves the share of $Z$ in the fast half from
 0.500 to 0.398 at $M = 256$, a shift of **−0.102** against 1D's −0.150, same
 sign and 68% of the size. But the two arms are not fitting the same function.
 The skewed arm leaves only 400 points in the fast half, and its *sparse* model
 never escapes the long-lengthscale basin at any $M$ run here: it reads
 $\ell = 1.950$ at $M = 128$ and again at $M = 256$, against its own exact GP's
-$\ell = 0.5435$. That 1.950 is not a coincidence — it is, to four figures, the
+$\ell = 0.5435$. That 1.950 is not a coincidence: it is, to four figures, the
 skewed data's *own* smooth optimum (the control's exact GP has the same two
 basins, at $\ell = 1.9495$ and $\ell = 0.5435$, 768 nats apart, and now two of
 the four starts fall into the bad one rather than one). The uniform arm escapes
@@ -981,7 +981,7 @@ both read 0.500 and the bound is 2400 nats adrift.
 **What the control does establish is stronger than what it was built to test.**
 In 1D, thinning the hard half 3:1 left both arms fitting the same function and
 moved the inducing points. At $d = 2$ the same thinning stops the sparse model
-from resolving the hard half *at all*, at every $M$ up to 256 — density does not
+from resolving the hard half *at all*, at every $M$ up to 256: density does not
 merely outweigh difficulty in the placement of $Z$, it decides whether the model
 represents the difficulty in the first place. That is a claim about this target
 and this budget, not a general law, and the honest summary is that §11's
@@ -996,7 +996,7 @@ comparable, because their $\ell$ is the smooth basin's.
 
 **What does not transfer is the budget.** §11 reached a 1.4-nat gap at $M = 24$
 and 1.6e−06 at $M = 64$. The same target with one more dimension and twice the
-data needs $M = 256$ to reach 54 nats — 39× looser than 1D managed at $M = 24$,
+data needs $M = 256$ to reach 54 nats, 39× looser than 1D managed at $M = 24$,
 and seven orders of magnitude looser than 1D's $M = 64$ row, at four times the
 inducing points. The curse of dimensionality lands on $M$, and the
 inducing-point budget is where a practitioner will feel it first.
@@ -1011,7 +1011,7 @@ nothing here tests the latter.
 ### 16. A likelihood that is not Gaussian (`experiments/laplace.py`)
 
 Every section above this one assumes $y = f(x) + \varepsilon$ with Gaussian
-$\varepsilon$, and that assumption is not a convenience — it is the reason
+$\varepsilon$, and that assumption is not a convenience: it is the reason
 §1's conditioning formula gives an exact posterior at all. The Limitations
 section has named the obvious next gap since v1.0: binary labels, counts,
 anything whose observation model is not a normal density. Then the posterior
@@ -1019,8 +1019,8 @@ anything whose observation model is not a normal density. Then the posterior
 $$p(f \mid y) \propto p(y\mid f)\, \mathcal{N}(f \mid 0, K)$$
 
 is not Gaussian and $p(y)$ is an $n$-dimensional integral. `gp/laplace.py`
-implements the standard answer — fit the Gaussian that matches the posterior's
-mode and the curvature there — and this section measures how wrong it is.
+implements the standard answer (fit the Gaussian that matches the posterior's
+mode and the curvature there), and this section measures how wrong it is.
 
 The derivation is in [`theory/derivations.md` §10](theory/derivations.md): the
 mode equation $\hat f = K \nabla \log p(y \mid \hat f)$, the Woodbury
@@ -1034,7 +1034,7 @@ $\log \hat Z = \Psi(\hat f) - \tfrac12 \log |B|$, and the predictive equations.
 **The control comes first: with a Gaussian likelihood, Laplace is exact.** The
 posterior is Gaussian, the mode is its mean, $W = \sigma^{-2}$ is constant, and
 the log-determinant completes the exact log marginal likelihood. So `LaplaceGP`
-must reproduce `GPRegressor` — through entirely separate code — and it does:
+must reproduce `GPRegressor`, through entirely separate code, and it does:
 
 | | predictive mean | predictive variance | $\log p(y)$ | Newton iterations |
 |---|---|---|---|---|
@@ -1047,12 +1047,12 @@ anything approximate.
 
 **Then the approximation, against an oracle that shares none of its
 assumptions.** The exact evidence is available by importance sampling *from the
-prior* — draw $f \sim \mathcal{N}(0,K)$, weight by $\prod_i p(y_i \mid f_i)$,
+prior*: draw $f \sim \mathcal{N}(0,K)$, weight by $\prod_i p(y_i \mid f_i)$,
 average. For a Bernoulli likelihood those weights are bounded by 1, so the
 estimator of $p(y)$ is unbiased with finite variance by construction; nothing
 about the posterior's shape is assumed. §10's annealed-importance-sampling study
 is the reason it is run at five seeds with the spread reported next to every
-number it judges — an ESS read a perfect 1.000 there on an answer that was wrong.
+number it judges: an ESS read a perfect 1.000 there on an answer that was wrong.
 
 | $s^2$ | 0.25 | 1 | 4 | 16 | 64 |
 |---|---|---|---|---|---|
@@ -1083,7 +1083,7 @@ the approximation should improve. At fixed $s^2=4$:
 | $\max_x \lvert \Delta p \rvert$ | 0.031 | 0.035 | 0.035 | 0.031 | 0.025 |
 | oracle ESS fraction | 0.270 | 0.112 | 0.019 | 0.0053 | 0.0016 |
 
-The total evidence error grows 1.4× while $n$ grows 8× — so *per observation*
+The total evidence error grows 1.4× while $n$ grows 8×, so *per observation*
 it falls 5.7×, which is the concentration effect, arriving as a much weaker
 statement than "the approximation gets better". The probability error does not
 improve at all over this range. **The honest caveat is in the same table:** the
@@ -1093,8 +1093,8 @@ would not survive being pushed much further. The oracle runs out before the
 method does, and that is a statement about the oracle.
 
 **The mistake that costs more than the approximation.** With a fitted model in
-hand it is tempting to report $\sigma(\mu_*)$ — push the latent mean through the
-link — instead of $\mathbb{E}[\sigma(f_*)]$. Jensen makes that one-signed too
+hand it is tempting to report $\sigma(\mu_*)$ (push the latent mean through the
+link) instead of $\mathbb{E}[\sigma(f_*)]$. Jensen makes that one-signed too
 (the plug-in is always further from $\tfrac12$), and on the demo dataset the gap
 reaches **0.078 in probability where the Laplace approximation's own error
 against the exact answer is 0.034**. The shortcut is 2.3× worse than the thing
@@ -1122,7 +1122,7 @@ for two and a half decades before the prior's own volume penalty catches up.
 the only option: `LaplaceGP.log_evidence_grad` implements
 $d\log\hat Z/d\theta$, including the *implicit* term through
 $d\hat f/d\theta$ that the earlier version of this section named as the next
-gap. It is not a line of algebra — $\hat f$ maximizes $\Psi$, not $\log\hat
+gap. It is not a line of algebra: $\hat f$ maximizes $\Psi$, not $\log\hat
 Z$, so differentiating the mode equation is required and the likelihood's
 **third** derivative appears through $\partial W/\partial f$ (theory §10.5).
 Three checks, because a wrong version of this is very plausible: it reproduces
@@ -1130,7 +1130,7 @@ Three checks, because a wrong version of this is very plausible: it reproduces
 implicit term is exactly zero); across fifteen likelihood × kernel cells it
 agrees with central differences to $3.3\times10^{-6}$ of the gradient's own
 magnitude in the worst cell; and **deleting the implicit term, or flipping its
-sign, moves that disagreement to $2.8\times10^{-2}$ and $5.5\times10^{-2}$** —
+sign, moves that disagreement to $2.8\times10^{-2}$ and $5.5\times10^{-2}$**,
 four orders of magnitude, and R&W (5.23) prints the opposite sign to the one
 used here, so the finite difference settles it rather than the citation. The
 criterion is disagreement relative to the *gradient's* magnitude rather than a
@@ -1145,7 +1145,7 @@ whether that is delivered depends on the BLAS.
 |---|---|---|---|---|
 | RBF (2 params) | $21\times17$ grid | 357 | $s^2 = 2.081$, $\ell = 0.775$ | −14.7613 |
 | | Adam, 3 starts | 250 each | all three: $2.481$, $0.762$ | **−14.7513** |
-| RationalQuadratic (3 params) | $13^3$ grid | 2197 | $\alpha = 50$ — *the top of the grid* | −14.7708 |
+| RationalQuadratic (3 params) | $13^3$ grid | 2197 | $\alpha = 50$, *the top of the grid* | −14.7708 |
 | | Adam, 3 starts | 250 each | $\alpha = 57.8$, $63.6$, $771$ | −14.754 … −14.752 |
 
 The two-parameter row is the boring one: same optimum, found between grid
@@ -1154,14 +1154,14 @@ Gaussian likelihood. The three-parameter row is the argument, and it is not
 about speed. The grid spends 6× more fits and returns a boundary value for
 $\alpha$; the ascents beat it from every start but finish at $\alpha$ values a
 factor of 13 apart while agreeing on $s^2$ to 0.2%, on $\ell$ to 0.5% and on the
-evidence to 0.003 nats. **Neither method resolves $\alpha$** — RQ tends to RBF
+evidence to 0.003 nats. **Neither method resolves $\alpha$**: RQ tends to RBF
 as $\alpha\to\infty$, so the evidence is genuinely flat in that direction and
 there is no interior optimum to find. What the gradient buys is making that
 flatness visible in a few hundred fits instead of hiding it behind an argmax on
 an edge.
 
 **What this does not do.** No probit link (it needs $\log \Phi$, and this
-library is NumPy-only by rule — see the Provenance note on scikit-learn). No
+library is NumPy-only by rule; see the Provenance note on scikit-learn). No
 comparison against expectation propagation, which is the other standard
 approximation and is usually the more accurate one on exactly this model, so the
 errors above should be read as "what Laplace costs", not "what approximate
@@ -1187,14 +1187,14 @@ be believed.** Rerunning the whole suite in that pinned environment regenerates
 NumPy's bit generators are stable across versions, so the datasets, the ML-II
 fits, and the tables are identical. The four that differ are
 `sklearn_parity.png`, `rff.png`, `rff_vs_sparse.png` and `cost_scaling.png`,
-all of which plot wall-clock and so measure the machine — their accuracy
+all of which plot wall-clock and so measure the machine; their accuracy
 claims (agreement to ~1e-10; the $D^{-1/2}$ error curve; the *exponents*
 rather than the seconds) are the portable ones.
 
 `reproduce.sh` ends by checking exactly that against `git status`, and names
 any *other* figure that changed. That check exists because the claim was false
 when it was written: `co2_forecast.png` and `ntk_linearization.png` had been
-shipping as an older environment's bytes — visually the same figure (the CO₂
+shipping as an older environment's bytes: visually the same figure (the CO₂
 one is identical pixel for pixel, the NTK one differs in 3 pixels of 372k, and
 every number in this README is unchanged), but not what the pinned code
 produces. Nothing would have noticed, because nothing was looking. They have
@@ -1202,7 +1202,7 @@ been rebuilt; from now on a drifted figure is a line of output on anyone's
 first run.
 
 To run a single experiment instead (timings from one `reproduce.sh` run on one
-machine — §14 measured how little wall clock reproduces, so read them as orders
+machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
@@ -1247,12 +1247,12 @@ monthly record), is committed, so there is nothing to download.
   to zero exactly the right gradient entries.
 - **The docs are executable.** The public API's docstring examples are run by
   pytest (`--doctest-modules`), and each recovers a known answer rather than
-  printing a plausible-looking number — the LOO example checks the closed form
+  printing a plausible-looking number: the LOO example checks the closed form
   against an actual brute-force refit, and the NTK example lands on the exact
   rationals the arc-cosine kernels give at $\theta = 0$. Documentation that
   drifts from the code fails CI.
 - **The theory doc has exercises.** [`theory/derivations.md`](theory/derivations.md)
-  §9 poses five problems with collapsed solutions — deriving the leave-one-out
+  §9 poses five problems with collapsed solutions: deriving the leave-one-out
   identity, identifying the "it's all noise" evidence optimum as the
   infinite-lengthscale plateau in closed form, proving that warping preserves
   positive-definiteness (and where that argument stops short of the Gibbs
@@ -1273,26 +1273,26 @@ monthly record), is committed, so there is nothing to download.
 ## Limitations / next
 
 - **Exact inference is still $O(n^3)$.** Random Fourier features (§10) lift the
-  ceiling — 252× at $n=8000$ — but they buy accuracy at the Monte Carlo rate and
+  ceiling (252× at $n=8000$), but they buy accuracy at the Monte Carlo rate and
   starve the predictive variance once $n \gg D$, so they are a *mean*
   accelerator, not a drop-in replacement. Inducing points (§11–§13, Titsias
   2009) are the alternative that keeps the error bar, and on the gap benchmark
   they reach a fixed accuracy in both moments at rank 32 where RFF does not
-  reach it at 2048 — but they carry their own failure mode (a $z$ in an empty
+  reach it at 2048, but they carry their own failure mode (a $z$ in an empty
   region is overconfident, §9.8), and FITC (§12) trades the bound for a
   per-point noise term that hides the misfit rather than reporting it.
 - **The bound is collapsed, so it needs all of $y$ at once.** Optimizing $q(u)$
   analytically is what makes $F$ tight and cheap, and it is also what rules out
   minibatching: every step touches all $n$ points, so §14's $n = 128{,}000$ row
   is bounded by what fits in memory, not by anything about the method. Keeping
-  $q(u)$ explicit and stochastic — SVGP (Hensman et al. 2013) — is the standard
+  $q(u)$ explicit and stochastic, SVGP (Hensman et al. 2013), is the standard
   next step and is not implemented here. Neither are deep or learned kernels,
   which is the other half of what modern sparse GPs do with $Z$.
 - **The sparse results now reach $d = 2$, and one of the questions this bullet
   used to ask came back unanswerable rather than answered.** §15 settles two
   parts: k-means replaces the quantile rule, and "$Z$ spacing ≈ 0.7 fitted
   lengthscales" transfers (0.74 at $M = 256$). It does not settle the
-  density-over-difficulty result — the density-skewed arm never escapes the
+  density-over-difficulty result: the density-skewed arm never escapes the
   long-lengthscale optimum at any $M$ run, so its inducing points and the
   uniform arm's are not describing the same fitted function, and the −0.102
   shift that looks like a reproduction cannot be read as one. What replaces it
@@ -1312,7 +1312,7 @@ monthly record), is committed, so there is nothing to download.
   A medium-term term takes the mean-reversion pressure off the trend and the
   hold-out RMSE falls 2.5×, but
   the fit still covers 32% of held-out points in a nominal 95% band (§2), so
-  what is left is not a missing kernel component — it is that a stationary
+  what is left is not a missing kernel component: it is that a stationary
   covariance is the wrong prior for an unbounded trend, and that ML-II is
   scoring the wrong thing for this task. The honest alternatives are a
   non-stationary trend (a linear kernel, or a mean function) and selecting on
@@ -1321,13 +1321,13 @@ monthly record), is committed, so there is nothing to download.
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it
   is one-signed (the evidence is always under-estimated, the latent posterior
-  always too narrow) and it is set by the prior amplitude, not by $n$ — 0.007
+  always too narrow) and it is set by the prior amplitude, not by $n$: 0.007
   nats at $s^2=0.25$ and 0.173 at $s^2=64$, while eight-fold more data moves it
-  1.4×. ML-II is no longer restricted to a grid — the evidence gradient, implicit
-  term and all, is implemented and finite-difference checked (theory §10.5) —
+  1.4×. ML-II is no longer restricted to a grid: the evidence gradient, implicit
+  term and all, is implemented and finite-difference checked (theory §10.5),
   but two things still stop there, and one new one. **Expectation propagation is
   not implemented**, and on this exact model it is usually the more accurate
-  approximation — so §16's numbers are what *Laplace* costs, not what
+  approximation, so §16's numbers are what *Laplace* costs, not what
   approximate inference costs. And **the oracle that measures all of it runs
   out before the method does**: prior importance sampling has an effective
   sample size that falls 166× between $n=4$ and $n=32$, so nothing above
@@ -1335,7 +1335,7 @@ monthly record), is committed, so there is nothing to download.
   does not make a flat direction identifiable**: on a three-parameter RQ kernel
   three ascents agree on the evidence to 0.003 nats while landing a factor of 13
   apart in $\alpha$, because RQ tends to RBF as $\alpha\to\infty$ and there is
-  no interior optimum there to find. Nothing here is sparse either — every
+  no interior optimum there to find. Nothing here is sparse either: every
   Laplace quantity factorizes an $n\times n$ matrix, so §§11–13's inducing
   points and this section do not meet.
 
@@ -1365,15 +1365,15 @@ buried.
 | Repo | Built from scratch |
 | --- | --- |
 | **gp-from-scratch** *(this repo)* | GP regression, kernels with hand-derived gradients, ML-II, and the NTK/NNGP wide-network correspondence |
-| [mcmc-from-scratch](https://github.com/porth-bot/mcmc-from-scratch) | Metropolis-Hastings, Gibbs, HMC, MALA, NUTS, parallel tempering — validated against exact posteriors |
+| [mcmc-from-scratch](https://github.com/porth-bot/mcmc-from-scratch) | Metropolis-Hastings, Gibbs, HMC, MALA, NUTS, parallel tempering, validated against exact posteriors |
 | [grokking-transformer](https://github.com/porth-bot/grokking-transformer) | A transformer that groks modular arithmetic, and the Fourier circuit it learns |
 | [pinn-from-scratch](https://github.com/porth-bot/pinn-from-scratch) | Physics-informed networks: exact autograd PDE residuals against closed-form solutions |
-| [diffusion-from-scratch](https://github.com/porth-bot/diffusion-from-scratch) | Score matching, reverse-time samplers, and the probability-flow ODE — against exact scores at every noise level |
+| [diffusion-from-scratch](https://github.com/porth-bot/diffusion-from-scratch) | Score matching, reverse-time samplers, and the probability-flow ODE, against exact scores at every noise level |
 
 The NTK stack in section 3 is what the other two lean on, which makes the links
-real rather than decorative. pinn-from-scratch's spectral-bias result — a
+real rather than decorative. pinn-from-scratch's spectral-bias result (a
 physics-informed network fits low frequencies first, and stalls on high ones
-until random Fourier features flatten the spectrum — is the $(1-\eta\lambda_i)^s$
+until random Fourier features flatten the spectrum) is the $(1-\eta\lambda_i)^s$
 contraction derived here in [`theory/derivations.md`](theory/derivations.md)
 §6–7, applied to a PDE residual. And mcmc-from-scratch's Bayesian-neural-network
 experiment is the other side of section 3's coin: infinite width gives the
