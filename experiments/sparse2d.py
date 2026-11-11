@@ -48,7 +48,7 @@ Four measurements, and the first one was not planned.
 2. **The density-over-difficulty result, re-run.** In 1D, optimized Z put 56% of
    themselves in the fast half at M = 64 -- a weak pull toward difficulty -- and
    a 3:1 data-density skew toward the *slow* half reversed the sign entirely
-   (41%), so density outweighed the whole difficulty effect. Both arms are run
+   (39%), so density outweighed the whole difficulty effect. Both arms are run
    again at d = 2, with the identical skew, and the question is whether the
    reversal reproduces.
 
@@ -68,13 +68,14 @@ Four measurements, and the first one was not planned.
    fitted lengthscale.
 
 What comes out: optimizing Z is not a refinement here, it is what lets the model
-leave the wrong basin at all (M = 128, gap 615 against 1222 for every frozen
-placement); k-means is the best of the three frozen rules; 1D's "spacing ~ 0.7
-fitted lengthscales" transfers, reading 0.74 at M = 256; and the budget does
-not, since 1D reached a 1.4-nat gap at M = 24 where 2D needs M = 256 to reach 54.
+leave the wrong basin at all (M = 128, gap 615 against 1171 to 1222 for the
+frozen placements); k-means is the best of the three frozen rules; 1D's
+"spacing ~ 0.7 fitted lengthscales" transfers, reading 0.74 at M = 256; and the
+budget does not, since 1D reached a 1.4-nat gap at M = 24 where 2D needs
+M = 256 to reach 54.
 
 The density question does **not** get a yes or a no. Its raw numbers look like a
-reproduction (0.500 -> 0.398 at M = 256, a -0.102 shift against 1D's -0.150) but
+reproduction (0.500 -> 0.398 at M = 256, a -0.102 shift against 1D's -0.172) but
 the skewed arm never escapes the smooth basin at any M run here, so the two arms
 are fitting different functions and the shift cannot be read the way 1D's was.
 What the control does show is a stronger statement than it was built for: at
@@ -82,13 +83,16 @@ d = 2, thinning the hard half 3:1 stops the sparse model from resolving that
 half at all, rather than redistributing Z within a model that still sees it.
 
 Run:  python experiments/sparse2d.py     (~8 min; the M = 256 cells dominate)
+
+Outputs: figures/sparse2d.png, and logs/sparse2d.json with every number the
+README quotes (wall-clock seconds left out: they belong to the machine).
 """
 
 import time
 
 import numpy as np
 
-from common import plt, savefig
+from common import plt, save_results, savefig
 from gp.gp import GPRegressor
 from gp.kernels import RBF
 from gp.optimize import adam_maximize, maximize_elbo
@@ -101,6 +105,7 @@ MS = (4, 8, 16, 32, 64, 128, 256)
 STEPS = 400
 LR = 0.05
 SEED = 0
+KMEANS_RESTARTS = 10        # the README quotes this count, so it is logged
 
 # Deliberately not the truth (which is s2 ~ 0.75, l ~ 0.53, sigma^2 ~ 0.010),
 # but *not* Sec. 11's l = 2.0 either -- see MULTISTART below and measurement 0.
@@ -156,7 +161,7 @@ def subset_Z(X, M, seed=0):
     return X[idx].copy()
 
 
-def kmeans_Z(X, M, seed=0, iters=100, tol=1e-8, n_init=10):
+def kmeans_Z(X, M, seed=0, iters=100, tol=1e-8, n_init=KMEANS_RESTARTS):
     """Lloyd's algorithm with k-means++ seeding, best of ``n_init`` restarts.
 
     The standard practical default for inducing-point initialization, and the
@@ -337,7 +342,7 @@ def density_shift(uniform_rows, control_rows, index=-1):
     uniform``.
 
     Signed so it is directly comparable with Sec. 11's 1D number: there the
-    share went 0.560 -> 0.410 under the same 3:1 skew, i.e. **-0.150**. A
+    share went 36/64 -> 25/64 under the same 3:1 skew, i.e. **-0.172**. A
     negative value means the skew pulled inducing points toward the slow half,
     which is the direction that says density outweighs difficulty. Written as a
     function with a test rather than inline in a print, because the first
@@ -384,6 +389,43 @@ def fit_arm(X, y, Xs, exact_pred, M, init, optimize_Z):
         spacing_slow=half_spacing(res.Z, "slow"),
         Z=res.Z,
     )
+
+
+# ---------------------------------------------------------------------------
+# The log: what the README quotes, in the layout logs/sparse.json already uses
+# ---------------------------------------------------------------------------
+def exact_log(model, lml, starts):
+    """The ceiling and the table of starts it was picked from.
+
+    ``lml`` is passed in rather than recomputed so that the logged ceiling is
+    the same float the gaps were measured from. The fitted noise is
+    ``noise_var`` here, as in logs/multistart.json; the rows this script prints
+    call it ``noise``.
+    """
+    return {
+        "lengthscale": float(np.exp(model.params[1])),
+        "log_marginal_likelihood": lml,
+        "starts": [
+            {"init": {"s2": r["init"]["s2"], "l": r["init"]["l"],
+                      "noise_var": r["init"]["noise"]},
+             "s2": r["s2"], "l": r["l"], "noise_var": r["noise"],
+             "lml": r["lml"]}
+            for r in starts
+        ],
+    }
+
+
+def arm_log(rows, ceiling, *keys):
+    """One arm's read-outs as parallel lists over ``MS``.
+
+    The gap is always there, because it is what the bound is. The other keys
+    are named per arm, so the log holds what the README reads off that arm and
+    not the columns nothing quotes. ``Z`` itself stays out: it is 508 points
+    per arm, and the README quotes two summaries of them.
+    """
+    out = {"gap": [ceiling - r["elbo"] for r in rows]}
+    out.update({k: [r[k] for r in rows] for k in keys})
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +509,8 @@ def main():
     Xc, yc = dataset(slow_share=0.75)
     print(f"\n   density control: same target, {int((Xc[:, 0] <= 0).sum())} / "
           f"{int((Xc[:, 0] > 0).sum())} points slow / fast (3:1 toward slow)")
-    exact_c, _ = exact_multistart(Xc, yc)
+    exact_c, starts_c = exact_multistart(Xc, yc)
+    lml_c = exact_c.log_marginal_likelihood()
     pred_c = exact_c.predict(Xs)
     l_exact_c = float(np.exp(exact_c.params[1]))
     control_rows = []
@@ -486,8 +529,8 @@ def main():
           f"(at M={MS[-1]}: {uni[-1]:.3f})")
     print(f"    3:1 slow fast share: {con.min():.3f}-{con.max():.3f} "
           f"(at M={MS[-1]}: {con[-1]:.3f})")
-    print(f"    Sec. 11 in 1D:       0.560 uniform -> 0.410 under the same skew, "
-          f"i.e. -0.150")
+    print(f"    Sec. 11 in 1D:       0.562 uniform -> 0.391 under the same skew, "
+          f"i.e. -0.172")
     print("\n    the skew's effect, at the M where both arms have escaped the "
           "smooth basin:")
     for i, M in enumerate(MS):
@@ -510,6 +553,36 @@ def main():
           f"1D reported ~0.7 across its sweep")
 
     figure(X, y, free_rows, control_rows, frozen_rows, lml, l_exact, l_exact_c)
+
+    # ---- log: the numbers the README quotes --------------------------------
+    # No seconds in here. The control's table of starts is not printed above,
+    # but the README quotes its two basins, so it is logged with the rest.
+    save_results("sparse2d", {
+        "d": X.shape[1],
+        "n": N,
+        "n_fast": int((X[:, 0] > 0).sum()),
+        "noise_var_true": NOISE_SD ** 2,
+        "kmeans_restarts": KMEANS_RESTARTS,
+        "exact": exact_log(exact, lml, starts),
+        "sweep": {
+            "M": list(MS),
+            "frozen": {
+                "subset": arm_log(frozen_rows["subset"], lml, "lengthscale"),
+                "kmeans": arm_log(frozen_rows["kmeans"], lml, "lengthscale",
+                                  "spacing"),
+                "grid": arm_log(frozen_rows["grid"], lml, "lengthscale"),
+            },
+            "optimized": arm_log(free_rows, lml, "lengthscale", "fast_share",
+                                 "spacing"),
+        },
+        "control": {
+            "n_slow": int((Xc[:, 0] <= 0).sum()),
+            "n_fast": int((Xc[:, 0] > 0).sum()),
+            "exact": exact_log(exact_c, lml_c, starts_c),
+            "optimized": arm_log(control_rows, lml_c, "lengthscale",
+                                 "fast_share"),
+        },
+    })
     print(f"\ntotal {time.perf_counter() - t_start:.0f}s")
 
 

@@ -956,15 +956,16 @@ sparse model has the same choice of optimum and too few inducing points to
 represent the short lengthscale, so it takes the smooth one. Reading those rows
 as "a coarser approximation" would be wrong: they are fitting a different
 function. **Optimizing $Z$ is what escapes first**: at $M = 128$ it reaches 615
-while all three frozen placements are still stuck at 1222. In 1D optimizing $Z$
-was worth 1.3–2× in inducing points; here it is worth the difference between
-resolving the signal and calling it noise.
+while two of the three frozen placements are still stuck at 1222 and the third,
+k-means, has only reached 1171. In 1D optimizing $Z$ was worth 1.3–2× in
+inducing points; here it is worth the difference between resolving the signal
+and calling it noise.
 
 **The density-over-difficulty result cannot be settled here, and finding out why
 is the more useful answer.** The raw numbers look like a clean reproduction:
 the 3:1 skew toward the slow half moves the share of $Z$ in the fast half from
-0.500 to 0.398 at $M = 256$, a shift of **−0.102** against 1D's −0.150, same
-sign and 68% of the size. But the two arms are not fitting the same function.
+0.500 to 0.398 at $M = 256$, a shift of **−0.102** against 1D's −0.172, same
+sign and 59% of the size. But the two arms are not fitting the same function.
 The skewed arm leaves only 400 points in the fast half, and its *sparse* model
 never escapes the long-lengthscale basin at any $M$ run here: it reads
 $\ell = 1.950$ at $M = 128$ and again at $M = 256$, against its own exact GP's
@@ -1206,7 +1207,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 490 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 505 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1232,8 +1233,8 @@ Figures land in `figures/`. Every table above is printed by the scripts, and
 the sections that have been instrumented so far also write their numbers to
 `logs/<experiment>.json`, which `tests/test_readme_numbers.py` checks this
 README's tables against and `reproduce.sh` checks for drift alongside the
-figures. Six of the sixteen sections are covered so far; the test names the
-rest, so the gap is visible rather than assumed away.
+figures. Fifteen of the sixteen sections are covered so far; the test names the
+other one (§14), so the gap is visible rather than assumed away.
 
 Seeds are fixed. The only data file, `data/co2_mm_mlo.txt` (the Mauna Loa
 monthly record), is committed, so there is nothing to download.

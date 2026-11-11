@@ -217,16 +217,16 @@ def test_dataset_is_reproducible():
 # the two read-outs the conclusions are stated in
 # ---------------------------------------------------------------------------
 def test_density_shift_has_the_same_sign_convention_as_the_1d_result():
-    """Sec. 11's 1D number is 0.560 -> 0.410 under the skew, i.e. **-0.150**.
+    """Sec. 11's 1D number is 36/64 -> 25/64 under the skew, i.e. **-0.172**.
 
     The 2D number is printed next to it, so it has to be the same subtraction.
     The first version of that line computed ``uniform - control`` and reported
-    +0.102 where the comparable 1D figure is -0.150 -- same direction in the
+    +0.102 where the comparable 1D figure is -0.172 -- same direction in the
     data, opposite sign on the page.
     """
-    uniform = [{"fast_share": 0.560}]
-    control = [{"fast_share": 0.410}]
-    assert abs(S.density_shift(uniform, control) - (-0.150)) < 1e-12
+    uniform = [{"fast_share": 36 / 64}]
+    control = [{"fast_share": 25 / 64}]
+    assert abs(S.density_shift(uniform, control) - (-11 / 64)) < 1e-12
 
     # a skew toward the slow half that pulls Z that way is negative; the
     # opposite case must come out positive, or the sign carries no information

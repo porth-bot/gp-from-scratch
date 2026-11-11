@@ -13,8 +13,8 @@ now writes the quantities its section quotes to `logs/<name>.json` beside the
 figure it saves, and `reproduce.sh` reports a log that comes back different the
 same way it reports a figure that does. This file is the second half.
 
-**It covers fourteen of the sixteen sections so far**, and `NOT_YET` below names
-the other two explicitly rather than leaving the hole to be discovered:
+**It covers fifteen of the sixteen sections so far**, and `NOT_YET` below names
+the other one explicitly rather than leaving the hole to be discovered:
 `test_every_result_section_is_either_instrumented_or_listed` fails when a
 section is added or renamed, so extending the README forces a decision about
 its numbers instead of quietly widening the gap. Sections go in as their
@@ -44,11 +44,31 @@ decimals", beside a row reading 0.110 / 0.112 and -0.868 / -0.848. No n in the
 sweep satisfies it. The sentence now quotes the smooth-region RMSE gaps, which
 `test_section_8_the_gap_is_paid_in_data` checks.
 
+§15 was §8's kind of miss, twice. All 36 of its table cells came back clean and
+two of its sentences did not. One set the 2D density shift "against 1D's
+-0.150", a number §11 never measured: logs/sparse.json holds 36 of 64 inducing
+points in the fast half and 25 of 64 under the skew, which is -0.172, and the
+-0.150 was 56% minus 41%, the second of which comes from a docstring older than
+the run. The other said "all three frozen placements are still stuck at 1222"
+two paragraphs under a table whose k-means cell reads 1171.38. Both are fixed
+in the README, and two tests hold them there:
+`test_section_15_density_shift_and_the_1d_shift_it_is_set_against` and
+`test_section_15_the_flat_column_is_the_basin_seen_from_the_sparse_side`.
+
 Where a column is not the kind of thing a stored number can pin, this file says
 so instead of asserting it: §4's residues move with the BLAS and its
 milliseconds with the machine, so the timings are not logged at all and the
 claim under test is "every residue below 1e-9" rather than the digits. See
 `test_section_4_parity_residues_are_below_the_claimed_order`.
+
+§14 is the one section left, for a stronger version of the same reason. Nearly
+everything it quotes is wall clock or peak RSS, and the section itself measured
+RSS at a 42% spread across five runs of one idle machine. What a log could hold
+is the traced NumPy-bytes column and the 24 n^2 law fitted to it. Those repeat
+run to run but belong to the NumPy build (3.00 copies of the Gram matrix on
+2.5.0, 2.03 on 2.0.2), so that log would need the excuse in `reproduce.sh` that
+§4's has, and until it exists `tests/test_bench.py` carries the portable form
+of the claim: an n^2 law, and two or three copies.
 
 Pure stdlib plus numpy (which the whole suite already needs), so this runs
 wherever the rest of the tests do. No matplotlib, no experiment imports.
@@ -84,13 +104,14 @@ INSTRUMENTED = {
     "sparse": "11.",
     "fitc": "12.",
     "rff_vs_sparse": "13.",
+    "sparse2d": "15.",
     "laplace": "16.",
 }
 
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
 NOT_YET = [
-    "14.", "15.",
+    "14.",
 ]
 
 
@@ -126,10 +147,17 @@ def cells(text: str, row_starts_with: str) -> list[str]:
 
 
 def quoted(text: str, pattern: str) -> str:
-    """The one capture group of `pattern` in `text`."""
+    """The one capture group of `pattern` in `text` (a tuple, if it has several)."""
     hits = re.findall(pattern, text)
     assert len(hits) == 1, f"{pattern!r} matched {len(hits)} times, expected 1"
     return hits[0]
+
+
+# The README spells small counts out ("two of the four starts", "seven orders
+# of magnitude"), and a count typed as a word drifts the way a digit does.
+SPELLED = {word: k for k, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve "
+    "thirteen fourteen fifteen sixteen".split())}
 
 
 def assert_rounds_to(measured: float, printed: str, what: str) -> None:
@@ -1503,6 +1531,517 @@ def test_section_13_rff_worse_than_grid():
         )
 
 
+# -- Sec. 15: the same questions at d = 2 (experiments/sparse2d.py) ----------
+
+def _sec15_arms() -> dict:
+    """§15's five arms, each read-out keyed by M: ``arms["optimized"]["gap"][128]``.
+
+    The log stores an arm as parallel lists over the sweep, the way
+    logs/sparse.json does. The three frozen rules and the optimized arm are
+    fit to the uniform data; ``control`` is the optimized arm again, on the
+    3:1 skew.
+    """
+    d = log("sparse2d")
+    Ms = d["sweep"]["M"]
+    arms = dict(d["sweep"]["frozen"], optimized=d["sweep"]["optimized"],
+                control=d["control"]["optimized"])
+    assert all(len(v) == len(Ms) for arm in arms.values() for v in arm.values())
+    return {name: {key: dict(zip(Ms, v)) for key, v in arm.items()}
+            for name, arm in arms.items()}
+
+
+def _sec15_smooth(arm: dict, exact_l: float) -> dict:
+    """``sparse2d.py``'s ``[smooth]`` flag for one arm, keyed by M.
+
+    The script calls a cell "in the long-lengthscale basin" when its own fitted
+    l is more than twice its exact GP's, and every sentence in §15 about
+    escaping the basin is a sentence about that flag. The rule is one
+    comparison, so it is repeated here rather than logged as booleans.
+    """
+    return {M: l > 2.0 * exact_l for M, l in arm["lengthscale"].items()}
+
+
+def _sec15_basins(exact: dict) -> tuple:
+    """One table of ML-II starts, split into (reached the ceiling, did not).
+
+    "Reached" is within a nat. The two optima are hundreds of nats apart and
+    starts that share one agree to better than 1e-9, so nothing sits near the
+    line.
+    """
+    top = exact["log_marginal_likelihood"]
+    good = [s for s in exact["starts"] if top - s["lml"] < 1.0]
+    bad = [s for s in exact["starts"] if top - s["lml"] >= 1.0]
+    return good, bad
+
+
+def _sec15_table_Ms() -> list:
+    """The M of each row of §15's gap table (the sweep also ran 4 and 8)."""
+    return [int(M) for M in re.findall(r"^\| (\d+) \|", section("15."), flags=re.M)]
+
+
+def _sec11_shift_under_the_skew() -> float:
+    """§11's density shift at M = 64, from §11's own log: skewed minus uniform."""
+    one_d = log("sparse")
+    uniform = np.array(one_d["inducing_points"]["64"])
+    skewed = np.array(one_d["control"]["inducing_points"]["64"])
+    return float((skewed > 0).mean() - (uniform > 0).mean())
+
+
+def test_section_15_setup():
+    """The dimension, the sample size, and the counts the arms are built on."""
+    d = log("sparse2d")
+    c = d["control"]
+    body = section("15.")
+    assert int(quoted(body, r"So:\s+\$d = (\d+)\$, where the exact GP")) == d["d"]
+    # Every later "$d = 2$" is this one. The only other d the section names is
+    # the 20 it says nothing here tests.
+    assert set(re.findall(r"\$d = (\d+)\$", body)) == {str(d["d"]), "20"}
+    assert int(quoted(body, r"structure\. \$n = (\d+)\$\.")) == d["n"]
+    assert int(quoted(body, r"seeding and (\d+) restarts")) == d["kmeans_restarts"]
+    rules = quoted(body, r"(\w+) frozen rules and one optimized arm")
+    assert SPELLED[rules.lower()] == len(d["sweep"]["frozen"])
+    # The uniform arm splits its points evenly across x1 = 0, which is what
+    # makes 0.500 the null for the share of Z in the fast half. The control
+    # keeps n and moves a quarter of it: "the 3:1 skew", "only 400 points".
+    assert 2 * d["n_fast"] == d["n"] == c["n_slow"] + c["n_fast"]
+    slow, fast = quoted(body, r"the (\d+):(\d+) skew toward the slow half moves")
+    assert c["n_slow"] * int(fast) == c["n_fast"] * int(slow), (
+        f"§15 calls the skew {slow}:{fast}; the control drew {c['n_slow']} slow "
+        f"points and {c['n_fast']} fast"
+    )
+    # "thinning the hard half 3:1", two paragraphs on, is the same skew.
+    assert set(re.findall(r"\b(\d+):(\d+)\b", body)) == {(slow, fast)}
+    left = quoted(body, r"The skewed arm leaves only (\d+) points in the fast half")
+    assert int(left) == c["n_fast"] < d["n_fast"]
+
+
+def test_section_15_multistart_table():
+    exact = log("sparse2d")["exact"]
+    body = section("15.")
+    assert len(exact["starts"]) == 4
+    for k, s in enumerate(exact["starts"]):
+        i = s["init"]
+        # Row 0 is §11's own initialization, and the README bolds the
+        # lengthscale that makes it so.
+        l0 = f"**{i['l']}**" if k == 0 else str(i["l"])
+        init, s2, l, noise, lml = cells(body, f"({i['s2']}, {l0}, {i['noise_var']})")
+        assert init == (f"({i['s2']}, {i['l']}, {i['noise_var']})"
+                        + (", §11's" if k == 0 else ""))
+        assert_rounds_to(s["s2"], s2, f"§15 start {k} fitted s2")
+        assert_rounds_to(s["l"], l, f"§15 start {k} fitted l")
+        assert_rounds_to(s["noise_var"], noise, f"§15 start {k} fitted noise")
+        assert_rounds_to(s["lml"], lml, f"§15 start {k} log evidence")
+
+
+def test_section_15_ml_ii_goes_to_the_wrong_optimum():
+    """The paragraph around the table: 1222 nats, and which start pays them.
+
+    "Every gap below is measured against the *best* start" is a statement about
+    the script as much as the README, so the logged ceiling is checked to be
+    the maximum over the starts rather than taken on trust, and the lengthscale
+    the basin flag is scaled by is checked to be that same start's.
+    """
+    d = log("sparse2d")
+    exact = d["exact"]
+    body = section("15.")
+    good, bad = _sec15_basins(exact)
+    assert bad == exact["starts"][:1], "§15 says one start goes wrong, and that it is §11's"
+    best = max(exact["starts"], key=lambda s: s["lml"])
+    assert exact["log_marginal_likelihood"] == best["lml"]
+    assert exact["lengthscale"] == best["l"]
+    assert_rounds_to(best["lml"], quoted(body, r"the \*best\* start, (\d+\.\d+)\."),
+                     "§15 ceiling")
+    # "1222 nats below where every other start lands": one place, not three.
+    assert max(s["lml"] for s in good) - min(s["lml"] for s in good) < 1e-6
+    assert_rounds_to(best["lml"] - bad[0]["lml"],
+                     quoted(body, r"lands the exact fit \*\*(\d+) nats\*\* below"),
+                     "§15 basin separation")
+    fitted, true = quoted(
+        body, r"bad optimum fits \$\\sigma\^2 = ([\d.]+)\$ against a true noise "
+              r"variance of\s+\*\*([\d.]+)\*\*")
+    assert_rounds_to(bad[0]["noise_var"], fitted, "§15 noise at the bad optimum")
+    # The truth is a setting, not a measurement, so it is held to the README
+    # exactly (up to the last bit of 0.1 ** 2) and not to three decimals.
+    assert math.isclose(d["noise_var_true"], float(true), rel_tol=1e-12), (
+        f"§15 quotes a true noise variance of {true}; the run generated data "
+        f"with {d['noise_var_true']!r}"
+    )
+
+
+def test_section_15_gap_table():
+    arms = _sec15_arms()
+    body = section("15.")
+    columns = ("subset", "kmeans", "grid", "optimized")
+    assert cells(body, "$M$ |")[1:] == [
+        "frozen: random subset", "frozen: k-means", "frozen: grid", "optimized $Z$"]
+    shown = _sec15_table_Ms()
+    assert shown == log("sparse2d")["sweep"]["M"][-len(shown):] and len(shown) == 5
+    for M in shown:
+        row = cells(body, f"{M} |")[1:]
+        assert len(row) == len(columns)
+        for name, cell in zip(columns, row):
+            assert_rounds_to(arms[name]["gap"][M], cell, f"§15 {name} gap at M={M}")
+
+
+def test_section_15_kmeans_is_the_best_frozen_rule():
+    """The two ratios at M = 256, and the ordering the heading rests on.
+
+    "k-means is the right 2D replacement" is asserted on every row the README
+    prints, not only the one it takes ratios at. The sweep's M = 8 row, which
+    the table does not show, is the one place it is not true (2923 nats
+    against the random subset's 2728), so the claim is held to the table.
+    """
+    arms = _sec15_arms()
+    body = section("15.")
+    vs_grid, vs_subset, M = quoted(
+        body, r"\*\*: ([\d.]+)× better than a uniform grid and\s+([\d.]+)× better "
+              r"than a random data subset at \$M = (\d+)\$")
+    kmeans = arms["kmeans"]["gap"]
+    assert_rounds_to(arms["grid"]["gap"][int(M)] / kmeans[int(M)], vs_grid,
+                     "§15 grid over k-means")
+    assert_rounds_to(arms["subset"]["gap"][int(M)] / kmeans[int(M)], vs_subset,
+                     "§15 random subset over k-means")
+    for M in _sec15_table_Ms():
+        assert kmeans[M] < min(arms["subset"]["gap"][M], arms["grid"]["gap"][M]), (
+            f"§15 calls k-means the right frozen rule; at M={M} it is not the best"
+        )
+
+
+def test_section_15_the_flat_column_is_the_basin_seen_from_the_sparse_side():
+    """"The flat column at ~1222", and the sentence about who leaves it first.
+
+    A sparse model whose own ML-II sits in the smooth basin cannot score above
+    that optimum's evidence, so its gap has a floor at the basin separation.
+    That floor is the claim, and it is checked on every arm at every M of the
+    sweep up to the one the README names. The reason given for it (the fitted
+    lengthscale is the long one) is checked on the rows the table prints: at
+    M = 4, which it does not, two arms fit l near 1.0 and resolve nothing.
+
+    This file's first run caught the next sentence. It read "all three frozen
+    placements are still stuck at 1222" at M = 128, two paragraphs under a
+    table whose k-means cell is 1171.38. Two are stuck. k-means has left the
+    basin as well (its l is 0.718) and gained 51 nats for it, against the
+    optimized arm's 607.
+    """
+    d = log("sparse2d")
+    arms = _sec15_arms()
+    body = section("15.")
+    exact = d["exact"]
+    separation = exact["log_marginal_likelihood"] - _sec15_basins(exact)[1][0]["lml"]
+    assert_rounds_to(separation, quoted(body, r"The flat column at ~(\d+) is the same"),
+                     "§15 flat column")
+    uniform = ("subset", "kmeans", "grid", "optimized")
+    smooth = {name: _sec15_smooth(arms[name], exact["lengthscale"]) for name in uniform}
+    top = int(quoted(body, r"At\s+\$M \\le (\d+)\$ every arm's gap sits at the basin"))
+    for M in (M for M in d["sweep"]["M"] if M <= top):
+        for name in uniform:
+            assert arms[name]["gap"][M] >= separation, (
+                f"§15: {name} at M={M} is {arms[name]['gap'][M]:.2f} nats from the "
+                f"ceiling, under the {separation:.2f} that separates the basins"
+            )
+            if M in _sec15_table_Ms():
+                assert smooth[name][M], (
+                    f"§15: {name} at M={M} did not take the smooth optimum"
+                )
+    # "Flat" is the last of those rows: all four arms within 1% of the floor.
+    assert all(arms[name]["gap"][top] < 1.01 * separation for name in uniform)
+
+    M, reached = quoted(body, r"at \$M = (\d+)\$ it reaches (\d+)\s+while")
+    M = int(M)
+    assert_rounds_to(arms["optimized"]["gap"][M], reached, f"§15 optimized gap at M={M}")
+    n_stuck, n_frozen, stuck_at = quoted(
+        body, r"while (\w+) of the (\w+) frozen placements are still stuck at (\d+)")
+    frozen = sorted(d["sweep"]["frozen"])
+    stuck = [name for name in frozen if smooth[name][M]]
+    assert (len(stuck), len(frozen)) == (SPELLED[n_stuck], SPELLED[n_frozen])
+    for name in stuck:
+        assert_rounds_to(arms[name]["gap"][M], stuck_at, f"§15 {name} gap at M={M}")
+    assert [name for name in frozen if name not in stuck] == ["kmeans"]
+    assert_rounds_to(arms["kmeans"]["gap"][M],
+                     quoted(body, r"the third,\s+k-means, has only reached (\d+)"),
+                     f"§15 k-means gap at M={M}")
+    # "Optimizing Z is what escapes first": M = 128 is the first M at which its
+    # bound is under the floor, and no frozen rule is as far under it there.
+    under = [m for m, gap in arms["optimized"]["gap"].items() if gap < separation]
+    assert min(under) == M and not smooth["optimized"][M]
+    assert all(arms["optimized"]["gap"][M] < arms[name]["gap"][M] for name in frozen)
+
+
+def test_section_15_what_optimizing_z_was_worth_in_1d():
+    """"In 1D optimizing Z was worth 1.3-2x in inducing points": §11's number.
+
+    Recomputed from §11's log by the rule its own test uses (the smallest
+    frozen M whose gap is no larger than the optimized arm's), because §11
+    states the range without a check and §15 repeats it.
+    """
+    one_d = log("sparse")["sweep"]
+    body = section("15.")
+    lo, hi = quoted(body, r"In 1D optimizing \$Z\$\s+was worth ([\d.]+)–([\d.]+)× "
+                          r"in\s+inducing points")
+    worth = []
+    for M, gap in zip(one_d["M"], one_d["optimized"]["gap"]):
+        match = [Mf for Mf, g in zip(one_d["M"], one_d["frozen"]["gap"]) if g <= gap]
+        if match:
+            worth.append(min(match) / M)
+    assert_rounds_to(min(worth), lo, "§15 least a free Z was worth in 1D")
+    assert_rounds_to(max(worth), hi, "§15 most a free Z was worth in 1D")
+    assert (lo, hi) == quoted(section("11."),
+                              r"worth \*\*([\d.]+)–([\d.]+)× in inducing points\*\*")
+
+
+def test_section_15_density_shift_and_the_1d_shift_it_is_set_against():
+    """0.500 to 0.398, a shift of -0.102, "against 1D's -0.172 ... 59% of the size".
+
+    The 1D half of that sentence read -0.150 and 68% until this file existed.
+    §11 never measured -0.150: its log holds 36 of 64 inducing points in the
+    fast half and 25 of 64 under the skew, which is -0.172. The -0.150 was 56%
+    minus 41%, two rounded percentages of which the second comes from a
+    docstring older than the run. So the 1D shift is read from logs/sparse.json
+    here and not from anything §15's script prints.
+    """
+    arms = _sec15_arms()
+    body = section("15.")
+    before, after, M, shift, shift_1d, share = quoted(
+        body, r"from\s+([\d.]+) to ([\d.]+) at \$M = (\d+)\$, a shift of "
+              r"\*\*−([\d.]+)\*\* against 1D's −([\d.]+), same\s+sign and (\d+)% of "
+              r"the size")
+    M = int(M)
+    assert M == max(arms["optimized"]["fast_share"]), "§15 reads the shift at the top M"
+    uniform, skewed = arms["optimized"]["fast_share"][M], arms["control"]["fast_share"][M]
+    assert_rounds_to(uniform, before, "§15 fast share on uniform data")
+    assert_rounds_to(skewed, after, "§15 fast share under the skew")
+    assert_rounds_to(skewed - uniform, "-" + shift, "§15 density shift")
+    one_d = _sec11_shift_under_the_skew()
+    assert_rounds_to(one_d, "-" + shift_1d, "§15's quote of §11's density shift")
+    assert_rounds_to(100 * (skewed - uniform) / one_d, share,
+                     "§15 shift as a share of §11's")
+
+
+def test_section_15_the_skewed_arm_sits_at_its_own_smooth_optimum():
+    """l = 1.950, "to four figures, the skewed data's *own* smooth optimum".
+
+    The control's table of starts is the one thing in this section the script
+    does not print, so before the log these numbers (0.5435, 1.9495, 768 nats,
+    two starts of four) could not be traced to anything. They are right.
+    """
+    d = log("sparse2d")
+    arms = _sec15_arms()
+    body = section("15.")
+    exact = d["control"]["exact"]
+    good, bad = _sec15_basins(exact)
+    best = max(exact["starts"], key=lambda s: s["lml"])
+    assert exact["log_marginal_likelihood"] == best["lml"]
+    assert exact["lengthscale"] == best["l"]
+
+    reading, M_a, M_b, l_exact = quoted(
+        body, r"it reads\s+\$\\ell = ([\d.]+)\$ at \$M = (\d+)\$ and again at "
+              r"\$M = (\d+)\$, against its own exact GP's\s+\$\\ell = ([\d.]+)\$")
+    for M in (int(M_a), int(M_b)):
+        assert_rounds_to(arms["control"]["lengthscale"][M], reading,
+                         f"§15 skewed-arm lengthscale at M={M}")
+    assert_rounds_to(exact["lengthscale"], l_exact, "§15 control exact lengthscale")
+
+    l_bad, l_good, apart, n_bad, n_starts, n_bad_before = quoted(
+        body, r"at \$\\ell = ([\d.]+)\$ and \$\\ell = ([\d.]+)\$, (\d+) nats apart, and "
+              r"now (\w+) of\s+the (\w+) starts fall into the bad one rather than "
+              r"(\w+)\)")
+    assert (len(bad), len(exact["starts"])) == (SPELLED[n_bad], SPELLED[n_starts])
+    assert len(_sec15_basins(d["exact"])[1]) == SPELLED[n_bad_before]
+    # "now ... rather than": the same four starts as the table above.
+    assert [s["init"] for s in exact["starts"]] == [s["init"] for s in d["exact"]["starts"]]
+    for s in bad:
+        assert_rounds_to(s["l"], l_bad, "§15 control smooth-basin lengthscale")
+        assert_rounds_to(best["lml"] - s["lml"], apart, "§15 control basin separation")
+    for s in good:
+        assert_rounds_to(s["l"], l_good, "§15 control short-basin lengthscale")
+    # "the same two basins": two optima, each found twice, not four near misses.
+    basins = quoted(body, r"exact GP has the same (\w+)\s+basins")
+    assert SPELLED[basins] == sum(1 for basin in (good, bad) if basin)
+    for basin in (good, bad):
+        assert max(s["lml"] for s in basin) - min(s["lml"] for s in basin) < 1e-6
+
+    again, figures = quoted(body, r"That ([\d.]+) is not a coincidence: it is, to "
+                                  r"(\w+) figures")
+    assert again == reading
+    sig = SPELLED[figures]
+    for M in (int(M_a), int(M_b)):
+        sparse_l = arms["control"]["lengthscale"][M]
+        assert f"{sparse_l:.{sig - 1}e}" == f"{bad[0]['l']:.{sig - 1}e}", (
+            f"§15 says the skewed arm's l at M={M} is its exact GP's smooth optimum "
+            f"to {figures} figures: {sparse_l!r} against {bad[0]['l']!r}"
+        )
+        # The same statement in the units of the bound. A model sitting on
+        # that optimum is as far from the ceiling as the optimum is.
+        assert_rounds_to(arms["control"]["gap"][M], apart,
+                         f"§15 skewed-arm gap at M={M}, against its basin separation")
+
+
+def test_section_15_which_arm_leaves_the_basin_and_where():
+    """"never escapes ... at any M run here", and the one M the section excepts.
+
+    Two readings of "never escapes", and the section needs both. In the units
+    of the bound it has no exception: the skewed arm's gap is never under its
+    own basin separation, at any M. By the script's flag there is one, M = 4,
+    where four inducing points fit l near 1.0 on both arms (1.02 and 1.01),
+    short of twice the exact GP's and resolving nothing. The README sets that
+    cell aside itself ("the only M where both arms are out of the basin"), so
+    the flag is asserted with that exception and not without it.
+    """
+    d = log("sparse2d")
+    arms = _sec15_arms()
+    body = section("15.")
+    Ms = d["sweep"]["M"]
+    in_basin = _sec15_smooth(arms["optimized"], d["exact"]["lengthscale"])
+    in_basin_skewed = _sec15_smooth(arms["control"], d["control"]["exact"]["lengthscale"])
+
+    only, share, adrift = quoted(
+        body, r"The only \$M\$ where both arms are out of the basin is \$M = (\d+)\$, "
+              r"where\s+both read ([\d.]+) and the bound is (\d+) nats adrift")
+    only = int(only)
+    assert [M for M in Ms if not (in_basin[M] or in_basin_skewed[M])] == [only]
+    for name in ("optimized", "control"):
+        assert_rounds_to(arms[name]["fast_share"][only], share,
+                         f"§15 {name} fast share at M={only}")
+    # Written to the nearest hundred, and it is the uniform arm's bound (the
+    # one the table is about). The skewed arm's is 2340 nats adrift.
+    assert round(arms["optimized"]["gap"][only], -2) == float(adrift)
+
+    exact = d["control"]["exact"]
+    separation = exact["log_marginal_likelihood"] - _sec15_basins(exact)[1][0]["lml"]
+    assert all(gap >= separation for gap in arms["control"]["gap"].values()), (
+        "§15 says the skewed arm never escapes its long-lengthscale basin"
+    )
+    assert [M for M in Ms if not in_basin_skewed[M]] == [only]
+    assert int(quoted(body, r"at every \$M\$ up to (\d+)")) == max(Ms)
+
+    M_out, l_out = quoted(body, r"The uniform arm escapes\s+at \$M = (\d+)\$ "
+                                r"\(\$\\ell = ([\d.]+)\$\)")
+    M_out = int(M_out)
+    assert [M for M in Ms if not in_basin[M]] == [only] + [M for M in Ms if M >= M_out]
+    assert_rounds_to(arms["optimized"]["lengthscale"][M_out], l_out,
+                     f"§15 uniform-arm lengthscale at M={M_out}")
+
+
+def test_section_15_spacing_in_fitted_lengthscales():
+    """1.02 and 0.74 (frozen k-means 0.81 and 0.64), against §11's "about 0.7".
+
+    "Does transfer" rests on the M = 256 cell, the only one whose bound is
+    worth reading, so that is the cell held to §11's number, at the one decimal
+    §11 quotes it to. The smaller rows are "not comparable, because their l is
+    the smooth basin's", which is true of every one of them but M = 4: the cell
+    the section has already set aside, and the 3.65 end of the range.
+    """
+    d = log("sparse2d")
+    arms = _sec15_arms()
+    body = section("15.")
+    Ms = d["sweep"]["M"]
+    ratio = {name: {M: arms[name]["spacing"][M] / arms[name]["lengthscale"][M]
+                    for M in Ms} for name in ("optimized", "kmeans")}
+    r_a, M_a, r_b, M_b, k_a, k_b = quoted(
+        body, r"the escaped cells read \*\*([\d.]+)\*\* at \$M = (\d+)\$ and "
+              r"\*\*([\d.]+)\*\* at \$M = (\d+)\$\s+\(frozen k-means: ([\d.]+) and "
+              r"([\d.]+)\)")
+    M_a, M_b = int(M_a), int(M_b)
+    in_basin = _sec15_smooth(arms["optimized"], d["exact"]["lengthscale"])
+    assert [M for M in Ms if M >= M_a] == [M_a, M_b]
+    assert not (in_basin[M_a] or in_basin[M_b]), "§15 calls these the escaped cells"
+    assert_rounds_to(ratio["optimized"][M_a], r_a, f"§15 spacing over l at M={M_a}")
+    assert_rounds_to(ratio["optimized"][M_b], r_b, f"§15 spacing over l at M={M_b}")
+    assert_rounds_to(ratio["kmeans"][M_a], k_a, f"§15 frozen k-means spacing at M={M_a}")
+    assert_rounds_to(ratio["kmeans"][M_b], k_b, f"§15 frozen k-means spacing at M={M_b}")
+
+    lo, hi = quoted(body, r"The smaller-\$M\$ rows read ([\d.]+)–([\d.]+) and are not\s+"
+                          r"comparable")
+    smaller = [M for M in Ms if M < M_a]
+    assert_rounds_to(min(ratio["optimized"][M] for M in smaller), lo,
+                     "§15 smallest spacing over l below the escape")
+    assert_rounds_to(max(ratio["optimized"][M] for M in smaller), hi,
+                     "§15 largest spacing over l below the escape")
+    assert [M for M in smaller if not in_basin[M]] == [min(Ms)]
+
+    portable = quoted(body, r"spacing of about ([\d.]+) fitted lengthscales")
+    assert portable == quoted(section("11."), r"about\s+\*\*([\d.]+) fitted lengthscales\*\*")
+    assert_rounds_to(ratio["optimized"][M_b], portable,
+                     f"§15 spacing over l at M={M_b}, against §11's transferable number")
+
+
+def test_section_15_the_budget_does_not_transfer():
+    """54 nats at M = 256, against the two 1D rows §15 retypes from §11."""
+    one_d = log("sparse")
+    d = log("sparse2d")
+    arms = _sec15_arms()
+    body = section("15.")
+    gaps_1d = dict(zip(one_d["sweep"]["M"], one_d["sweep"]["optimized"]["gap"]))
+    gap_a, M_a, gap_b, M_b = quoted(
+        body, r"§11 reached a ([\d.]+)-nat gap at \$M = (\d+)\$\s+and ([\d.]+e−\d+) at "
+              r"\$M = (\d+)\$")
+    M_a, M_b = int(M_a), int(M_b)
+    assert_rounds_to(gaps_1d[M_a], gap_a, f"§15's quote of §11's gap at M={M_a}")
+    assert_formats_to(gaps_1d[M_b], gap_b.replace("−", "-"),
+                      f"§15's quote of §11's gap at M={M_b}")
+
+    M, reach, looser, M_ref = quoted(
+        body, r"needs \$M = (\d+)\$ to reach (\d+) nats, (\d+)× looser than 1D managed "
+              r"at \$M = (\d+)\$")
+    M = int(M)
+    gap = arms["optimized"]["gap"][M]
+    assert M == max(d["sweep"]["M"]) and int(M_ref) == M_a
+    assert_rounds_to(gap, reach, f"§15 optimized gap at M={M}")
+    assert_rounds_to(gap / gaps_1d[M_a], looser, f"§15 gap over §11's at M={M_a}")
+    orders, M_row, times = quoted(
+        body, r"and\s+(\w+) orders of magnitude looser than 1D's \$M = (\d+)\$ row, at "
+              r"(\w+) times the\s+inducing points")
+    assert int(M_row) == M_b
+    assert math.floor(math.log10(gap / gaps_1d[M_b])) == SPELLED[orders], (
+        f"§15 says {orders} orders of magnitude; the ratio is {gap / gaps_1d[M_b]:.2e}"
+    )
+    assert M == SPELLED[times] * M_b
+    # "one more dimension and twice the data": §11's inducing points are a flat
+    # list of scalars, and its n is the 800 its own section quotes.
+    assert np.ndim(one_d["inducing_points"][str(M_b)]) == 1 and d["d"] == 2
+    n_1d = int(quoted(section("11."), r"with \$n = (\d+)\$ split 50/50"))
+    assert quoted(body, r"one more dimension and (\w+) the\s+data") == "twice"
+    assert d["n"] == 2 * n_1d
+
+
+def test_section_15_limitations_paragraph():
+    """The Limitations bullet carries its own copy of §15's numbers."""
+    one_d = log("sparse")
+    d = log("sparse2d")
+    arms = _sec15_arms()
+    para = quoted(README, r"(\*\*The sparse results now reach \$d = 2\$[\s\S]*?)"
+                          r"\n(?:- \*\*|## )")
+    assert int(quoted(para, r"The sparse results now reach \$d = (\d+)\$")) == d["d"]
+    # ... and the d = 10 and d = 20 it names are the ones nothing here tests.
+    assert set(re.findall(r"\$d = (\d+)\$", para)) == {str(d["d"]), "10", "20"}
+
+    portable, ratio, M = quoted(
+        para, r"spacing ≈ ([\d.]+) fitted\s+lengthscales\" transfers \(([\d.]+) at "
+              r"\$M = (\d+)\$\)")
+    M = int(M)
+    assert portable == quoted(section("11."), r"about\s+\*\*([\d.]+) fitted lengthscales\*\*")
+    assert_rounds_to(arms["optimized"]["spacing"][M] / arms["optimized"]["lengthscale"][M],
+                     ratio, f"Limitations spacing over l at M={M}")
+
+    # "never escapes the long-lengthscale optimum at any M run": in the units
+    # of the bound, where it has no exception (see the test above for M = 4).
+    assert re.search(r"never escapes the\s+long-lengthscale optimum at any \$M\$ run", para)
+    exact = d["control"]["exact"]
+    separation = exact["log_marginal_likelihood"] - _sec15_basins(exact)[1][0]["lml"]
+    assert min(arms["control"]["gap"].values()) >= separation
+    top = max(d["sweep"]["M"])
+    shift = arms["control"]["fast_share"][top] - arms["optimized"]["fast_share"][top]
+    assert_rounds_to(shift, "-" + quoted(para, r"the −([\d.]+)\s+shift that looks like"),
+                     "Limitations density shift")
+
+    M, gap, gap_1d, M_1d = quoted(
+        para, r"\(\$M = (\d+)\$ for a (\d+)-nat gap, where 1D reached ([\d.]+) nats at\s+"
+              r"\$M = (\d+)\$\)")
+    assert_rounds_to(arms["optimized"]["gap"][int(M)], gap, "Limitations gap at d = 2")
+    gaps_1d = dict(zip(one_d["sweep"]["M"], one_d["sweep"]["optimized"]["gap"]))
+    assert_rounds_to(gaps_1d[int(M_1d)], gap_1d, "Limitations gap in 1D")
+
+
 # -- Sec. 16: Laplace (experiments/laplace.py) -------------------------------
 
 def _sec16():
@@ -1750,6 +2289,33 @@ def test_every_result_section_is_either_instrumented_or_listed():
     )
     assert not set(INSTRUMENTED.values()) & set(NOT_YET)
     assert len(numbered) == len(set(numbered)), "a section number is repeated"
+
+
+def test_the_coverage_this_file_claims_is_the_coverage_it_has():
+    """"Fifteen of the sixteen sections are covered so far", in two places.
+
+    The README's copy of that sentence read "Six" while this file covered
+    fourteen. It is a count about the instrument, typed by hand into the
+    document the instrument checks, so it is held to the two lists above like
+    any other number, and so is the copy in this file's own docstring.
+    """
+    headings = re.findall(r"^### (\d+)\. ", README, flags=re.M)
+    for text, pattern in (
+        (README, r"(\w+) of the (\w+) sections are covered so far"),
+        (__doc__, r"It covers (\w+) of the (\w+) sections so far"),
+    ):
+        covered, total = quoted(text, pattern)
+        assert SPELLED[total.lower()] == len(headings), (
+            f"'{covered} of the {total} sections': the README has {len(headings)}"
+        )
+        assert SPELLED[covered.lower()] == len(INSTRUMENTED), (
+            f"'{covered} of the {total} sections': INSTRUMENTED lists "
+            f"{len(INSTRUMENTED)}"
+        )
+    named = quoted(README, r"the test names the\s+other one \(§(\d+)\)")
+    assert NOT_YET == [named + "."], (
+        f"the README says §{named} is the one section left; NOT_YET says {NOT_YET}"
+    )
 
 
 def test_the_instrumented_sections_name_the_scripts_that_write_their_logs():
