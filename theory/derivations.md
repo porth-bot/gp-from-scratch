@@ -178,7 +178,7 @@ triangular with positive diagonal, is the right tool:
 - **It exists and is unique** for SPD `K_y`, and computing it *is* the
   numerical test of positive-definiteness (it fails exactly when `K_y` is not
   PD).
-- **Cost `n^3 / 3`** — half of an LU factorization, because symmetry is
+- **Cost `n^3 / 3`**: half of an LU factorization, because symmetry is
   exploited.
 - **Backward stable** without pivoting (the SPD structure guarantees the
   factor cannot blow up).
@@ -188,7 +188,7 @@ triangular with positive diagonal, is the right tool:
   log|K_y| = 2 sum_i log L_ii,
   ```
 
-  used directly in the LML — no separate, less-stable determinant call.
+  used directly in the LML, no separate, less-stable determinant call.
 
 Linear solves never form `K_y^{-1}`. Given `L`, solve `L L^T x = b` as two
 triangular back-substitutions (`_chol_solve`):
@@ -220,7 +220,7 @@ d/d(log psi) = psi * d/dpsi.
 
 Two consequences: (i) an unconstrained step in `theta` can never make
 `psi = exp(theta)` non-positive, and (ii) the effective step is
-*multiplicative* — a `0.1` step in `theta` means "change `psi` by ~10%"
+*multiplicative*: a `0.1` step in `theta` means "change `psi` by ~10%"
 whatever its magnitude, so a lengthscale of `0.01` and one of `100` get
 comparable learning rates. This is why the whole optimization runs in
 `theta`.
@@ -274,7 +274,7 @@ dk2`). `Product` uses the product rule elementwise:
 `d(k1 k2) = dk1 * k2 + k1 * dk2`, so each `k1`-gradient is multiplied by the
 matrix `k2` and vice versa. A **fixed** (frozen) parameter is simply dropped
 from `theta`, `grads`, and `n_params` via a boolean mask, so the optimizer
-never sees it — used to pin the CO2 seasonal period to exactly one year
+never sees it, used to pin the CO2 seasonal period to exactly one year
 (freezing it also removes the enormous periodic log-period gradient near a
 phase mismatch, which otherwise destabilizes Adam).
 
@@ -309,13 +309,13 @@ elementary closed form (the Bessel function collapses to
 `nu in {1/2, 3/2, 5/2}`. The practical point: RBF's `C^infinity` paths are
 often *too* smooth for physical data, and the Matern ladder lets you dial in
 exactly how many derivatives the prior should believe in. This ladder is
-visible directly in prior sample paths — `experiments/prior_samples.py` draws
+visible directly in prior sample paths: `experiments/prior_samples.py` draws
 from each kernel at a fixed lengthscale (figure in the README): the `nu=1/2`
 draws are visibly jagged and the RBF draws are glassy-smooth.
 
 The `nu -> inf` limit is worth seeing: with `a = sqrt(2 nu) r / l`, the
 leading behavior of the normalized Bessel form is
-`exp(-a^2 / (4 nu)) = exp(-r^2 / (2 l^2))`, independent of `nu` — the RBF.
+`exp(-a^2 / (4 nu)) = exp(-r^2 / (2 l^2))`, independent of `nu`: the RBF.
 
 ### 5.2 Periodic kernel via MacKay's warping
 
@@ -326,7 +326,7 @@ onto a circle and apply an RBF there. Map `x` to
 u(x) = ( cos(2 pi x / p),  sin(2 pi x / p) ) in R^2,
 ```
 
-so that `x` and `x + p` land on the same point — periodicity is now built
+so that `x` and `x + p` land on the same point: periodicity is now built
 into the geometry. The squared chord distance on the circle is
 
 ```
@@ -444,7 +444,7 @@ f(x) = sqrt(2/m) * sum_{i=1}^m a_i relu(w_i . x~),   x~ = (x, 1),
 ```
 
 with `w_i ~ N(0, I_2)` and `a_i ~ N(0, 1)` at init, **both** layers trained.
-The `sqrt(2/m)` is in the *function*, not the initialization — that is what
+The `sqrt(2/m)` is in the *function*, not the initialization; that is what
 keeps outputs `O(1)` and the tangent kernel deterministic as `m -> inf`.
 
 **NNGP kernel (covariance at initialization).** The `a_i` are independent,
@@ -530,7 +530,7 @@ carried by the random initialization `f_0`.
 ### 7.3 The width subtlety: covariance exact at any width, Gaussianity at 1/m
 
 A point that is easy to state wrongly. The NNGP **covariance**
-`E_init[f(x) f(x')] = 2 kappa1` holds *exactly at every finite width* `m` —
+`E_init[f(x) f(x')] = 2 kappa1` holds *exactly at every finite width* `m`:
 it is just the expectation of a sum of `m` i.i.d. terms scaled by `2/m`, no
 limit required. What needs `m -> inf` is the **Gaussianity** of `f`: the
 output is a sum of `m` i.i.d. contributions, so by the CLT it is only
@@ -562,8 +562,8 @@ Fourier basis is the right one to randomize over is Bochner's theorem.
 ### 8.1 Bochner's theorem and the RBF spectral density
 
 **Theorem (Bochner 1932).** A continuous function `k(delta)` on `R^d` is the
-covariance of a (weakly) stationary process — equivalently, positive definite
-— if and only if it is the Fourier transform of a finite non-negative measure.
+covariance of a (weakly) stationary process (equivalently, positive definite)
+if and only if it is the Fourier transform of a finite non-negative measure.
 
 Since `k(0) = s2` is finite, that measure can be normalized to a probability
 density `p(w)`, the kernel's **spectral density**, giving
@@ -575,7 +575,7 @@ k(x - x') = s2 * INT p(w) exp(i w . (x - x')) dw = s2 * E_{w ~ p} [ exp(i w . (x
 The content is the "if and only if": positive definiteness *is* the statement
 that a stationary kernel is a superposition of plane waves with non-negative
 weights. That superposition is an expectation, and expectations can be
-estimated by Monte Carlo — which is the whole idea.
+estimated by Monte Carlo, which is the whole idea.
 
 For the RBF the spectral density is available in closed form because the
 Gaussian is its own Fourier transform. Take `p(w) = N(0, l^{-2} I_d)`. Its
@@ -592,7 +592,7 @@ s2 * E [ exp(i w . delta) ] = s2 * exp( -||delta||^2 / (2 l^2) ) = k_RBF(delta).
 ```
 
 No constants to chase: **the RBF's spectral density is exactly `N(0, l^{-2}I)`**.
-Read it as the frequency-domain meaning of the lengthscale — a *short* `l`
+Read it as the frequency-domain meaning of the lengthscale: a *short* `l`
 means a *wide* spread of frequencies, i.e. a wiggly prior. The ARD kernel
 (Sec. 4) is the same statement per coordinate, `p(w) = N(0, diag(l_d^{-2}))`,
 which is why `RFFMap` accepts a vector lengthscale unchanged.
@@ -629,7 +629,7 @@ z(x) . z(x') = (s2 / m) SUM_j [ cos(w_j.x) cos(w_j.x') + sin(w_j.x) sin(w_j.x') 
 an average of `m` i.i.d. copies of the random variable inside (8.2). Hence
 
 ```
-E[ z(x) . z(x') ] = k(x, x')      — the estimator is unbiased at every pair.
+E[ z(x) . z(x') ] = k(x, x'); the estimator is unbiased at every pair.
 ```
 
 **Rahimi & Recht's original map** uses one feature per frequency with a random
@@ -662,7 +662,7 @@ vanishes identically there (`kt(0) = 1` gives `(1+1)/2 - 1 = 0`), and indeed
 z(x) . z(x) = (s2 / m) SUM_j [ cos^2(w_j.x) + sin^2(w_j.x) ] = s2   for every x,
 ```
 
-by the Pythagorean identity, *per frequency* — not in expectation. The prior
+by the Pythagorean identity, *per frequency*, not in expectation. The prior
 variance is reproduced exactly, so the error bars are not polluted by noise in
 `k(x, x)`. The offset map has `Var/s2^2 = 1/(2D)` there, and its `k(x, x)`
 fluctuates around `s2`.
@@ -689,8 +689,8 @@ Once the frequencies are drawn they are *fixed*, and the model
 f(x) = z(x) . w,   w ~ N(0, I_D),   y = f(x) + eps,   eps ~ N(0, sigma^2)
 ```
 
-is a Gaussian process with the **finite-rank kernel** `k_D(x, x') = z(x).z(x')`
-— exactly, not approximately: `Cov[f(x), f(x')] = z(x)^T E[w w^T] z(x') =
+is a Gaussian process with the **finite-rank kernel** `k_D(x, x') = z(x).z(x')`,
+exactly, not approximately: `Cov[f(x), f(x')] = z(x)^T E[w w^T] z(x') =
 z(x).z(x')`. The approximation lives entirely in `k_D ~ k`; everything after
 it is exact inference. Standard Bayesian linear regression (R&W Sec. 2.1) with
 `A = Z^T Z + sigma^2 I_D` gives
@@ -715,7 +715,7 @@ The costs are the point of the whole exercise:
 | memory | `n^2` | `n D` |
 | predict (per point) | `n^2` | `D^2` |
 
-Linear in `n` instead of cubic — so the two curves have different slopes on a
+Linear in `n` instead of cubic, so the two curves have different slopes on a
 log-log plot and cross (measured at just past `n = 500` for `D = 512`, with
 252x at `n = 8000`).
 
@@ -723,7 +723,7 @@ log-log plot and cross (measured at just past `n = 500` for `D = 512`, with
 
 A rank-`D` prior has `D` degrees of freedom in total. As `n` grows past `D`
 the data determines essentially all of them, `A = Z^T Z + sigma^2 I` becomes
-dominated by `Z^T Z`, and the posterior variance (8.4) shrinks *everywhere* —
+dominated by `Z^T Z`, and the posterior variance (8.4) shrinks *everywhere*,
 including at inputs far from any data, where the exact GP correctly returns
 something near the prior `s2`. The model becomes confidently wrong precisely
 in the region where uncertainty was the reason to use a GP at all (Wang et al.
@@ -742,10 +742,10 @@ is 0.97, `D = 2048` gives 0.94, and `D = 64` gives 0.088.
 written: the frequencies `w_j` are drawn *from* a density that depends on `l`,
 so changing `l` changes the model. The practical recipe used here is to fit
 the exact GP's hyperparameters first (on a subset if `n` is large) and then
-build the map at those values. It is not a fundamental obstacle — the
+build the map at those values. It is not a fundamental obstacle: the
 reparameterization `w_j = eps_j / l` with `eps_j ~ N(0, I)` fixed makes `z(x)`
 a differentiable function of `l`, and the evidence of the finite-rank model is
-then differentiable in the usual way — but that path is not implemented, and
+then differentiable in the usual way, but that path is not implemented, and
 optimizing the evidence of `k_D` is not the same as optimizing the evidence of
 `k`.
 
@@ -806,7 +806,7 @@ F = E_q[ log p(y | f) ] - KL( q(f, u) || p(f, u) )  <=  log p(y).               
 Now the point that governs everything else about this method. `Z` appears
 *only* in `q`, never in the model: the left side of (9.1) does not depend on
 `Z`, so `log p(y)` does not either. Moving `Z` therefore cannot change what is
-being bounded — it can only change how tight the bound is. Maximizing `F` over
+being bounded; it can only change how tight the bound is. Maximizing `F` over
 `Z` is minimizing `KL(q || posterior)`, and adding more inducing points can
 only improve the bound toward the same fixed ceiling. This is the structural
 difference from a model parameter, whose optimum trades data fit against a
@@ -848,7 +848,7 @@ INT q(u) log [ N(y | Kfu Kuu^{-1} u, sigma^2 I) p(u) / q(u) ] du,
 ```
 
 which is the standard variational bound on `log INT N(y | Kfu Kuu^{-1}u,
-sigma^2 I) p(u) du` — a bound saturated by the exact posterior of the *linear*
+sigma^2 I) p(u) du`, a bound saturated by the exact posterior of the *linear*
 Gaussian model `y = (Kfu Kuu^{-1}) u + eps`, `u ~ N(0, Kuu)`. That marginal is
 available in closed form: the linear map sends `Cov(u) = Kuu` to
 `Kfu Kuu^{-1} Kuu Kuu^{-1} Kuf = Qff`. Substituting the maximizer collapses `q`
@@ -860,13 +860,13 @@ F = log N( y | 0, Qff + sigma^2 I )  -  1/(2 sigma^2) tr( Kff - Qff ).          
 
 Read (9.8) as two pieces that pull in opposite directions:
 
-- The first is exactly the log evidence of a **different, low-rank model** —
+- The first is exactly the log evidence of a **different, low-rank model**:
   the deterministic-inducing-conditional (DTC) approximation, `Kff -> Qff`.
   On its own it is not a bound on anything: `Qff` is a *smaller* covariance
   than `Kff`, so DTC can happily report an evidence *above* the truth.
 - The second term, `-tr(Kff - Qff) / (2 sigma^2)`, is what turns it into a
   bound. It is a sum of `n` non-negative terms, `k(x_i, x_i) - q(x_i, x_i)`,
-  each one the posterior variance of `f(x_i)` given `u` — the amount of `f`
+  each one the posterior variance of `f(x_i)` given `u`, the amount of `f`
   that the inducing set fails to explain. It is scale-free in a useful sense:
   it is measured in units of `sigma^2`, so the same geometric shortfall matters
   more when the data are precise.
@@ -887,7 +887,7 @@ likelihood of Sec. 2. The bound is tight, as it must be: `u = f(X)` is a
 sufficient summary of `f` at the data, so nothing is being approximated. The
 same substitution in the predictive equations below returns the exact
 posterior. `tests/test_sparse.py::test_z_equals_x_recovers_the_exact_gp` is
-that statement — the algebra is pinned to an already-trusted implementation
+that statement: the algebra is pinned to an already-trusted implementation
 *before* anything approximate is measured. It checks the bound to `1e-7` and
 the predictive variance to `1e-8`; the reason those are not `1e-16` is the
 jitter, quantified in Sec. 9.5.
@@ -910,7 +910,7 @@ var(X*)  = K** - K*u Kuu^{-1} Ku*  +  K*u Sig^{-1} Ku*.                         
 
 The middle term is the drop from conditioning on `u`; the last adds back the
 uncertainty *in* `u`. Far from every inducing point the two middle-and-last
-terms cancel and the variance returns to the prior `k(x*, x*)` — the property
+terms cancel and the variance returns to the prior `k(x*, x*)`, the property
 random Fourier features lose (Sec. 8.5), and the reason to expect sparse GPs to
 keep their error bars in a gap. "Far from every inducing point" is load-bearing
 in that sentence, and Sec. 9.8 measures what happens when it fails.
@@ -932,7 +932,7 @@ y^T (Qff + sigma^2 I)^{-1} y = sigma^{-2} y^T y - c^T c
 tr(Kff - Qff) = SUM_i k(x_i, x_i) - ||A||_F^2                                   (9.11)
 ```
 
-— note the trace never builds `Kff`, only its diagonal. For prediction,
+note the trace never builds `Kff`, only its diagonal. For prediction,
 `Sig = Luu B Luu^T`, so with `As = Luu^{-1} Ku*` and `tmp = LB^{-1} As`:
 
 ```
@@ -948,15 +948,15 @@ recovery is exact only up to the jitter: perturbing `Kuu -> Kuu + jI` replaces
 `lam - lam^2/(lam + j) = lam j / (lam + j) <= j` below `Kff`'s. So the recovery
 error is `O(j)` and the residual trace term is `O(n j)`, not exactly zero.
 `test_recovery_error_is_exactly_the_jitter` measures that: sweeping `j` over
-four decades moves both by a factor of ten per decade, with no floor — which is
+four decades moves both by a factor of ten per decade, with no floor, which is
 what an implementation with correct algebra and one loaded diagonal looks like,
 and what an algebra error would not.
 
 ### 9.6 Gradients of the bound
 
 Everything the optimizer needs comes out of one contraction, and the point of
-doing it carefully is that the three gradients — kernel hyperparameters, noise,
-and the inducing locations `Z` — all fall out of the *same* two matrices. Write
+doing it carefully is that the three gradients (kernel hyperparameters, noise,
+and the inducing locations `Z`) all fall out of the *same* two matrices. Write
 
 ```
 W := Qff + sigma^2 I,     alpha := W^{-1} y,     T := tr(Kff - Qff),
@@ -1010,7 +1010,7 @@ dF/dtheta = <R, dKuf/dtheta> - 1/2 <S, dKuu/dtheta>
 ```
 
 Three things to notice. `Kff` appears only through its *diagonal*, so the
-`O(n M)` memory of Sec. 9.5 survives differentiation — which is why
+`O(n M)` memory of Sec. 9.5 survives differentiation, which is why
 `gp/sparse.py` has a blocked `kernel_grad_diag` rather than calling
 `kernel.grads(X)` and taking a diagonal. `dKuf/dtheta` is a *cross*-covariance
 gradient, `Z` against `X`: the exact GP never needs one, which is why
@@ -1033,7 +1033,7 @@ is a real bias, not a bug, and it is the mechanism Sec. 9.7 turns on its head:
 VFE pays for the shortfall in `sigma^2`, FITC hides it in the covariance
 instead, and fits a noise level below the truth as a result.
 
-**Inducing locations.** `Z` enters `Kuu` and `Kuf` and *not* `Kff` — the
+**Inducing locations.** `Z` enters `Kuu` and `Kuf` and *not* `Kff`, the
 statement of Sec. 9.2 that `Z` is variational, now visible as a missing term.
 Only row `m` of `Kuf` depends on `z_m`, while `Kuu` touches `z_m` twice (row and
 column). Writing `d1 k(a, b)` for the derivative in the first slot:
@@ -1053,7 +1053,7 @@ dF/dz_ma = SUM_j R_mj [d1 k(z_m, x_j)]_a  -  SUM_j S_mj [d1 k(z_m, z_j)]_a.     
 Two forces, and the sign structure is the content: the first pulls `z_m` toward
 data the current inducing set explains badly, the second pushes it away from the
 other inducing points. The `j = m` term of the second sum is *not* a special
-case — `k(z_m, z_m)` is constant for a stationary kernel, so `d1 k(z_m, z_m) = 0`
+case: `k(z_m, z_m)` is constant for a stationary kernel, so `d1 k(z_m, z_m) = 0`
 and the diagonal drops out on its own. (`tests/test_kernels.py::
 test_input_derivative_vanishes_at_coincident_points_for_stationary_kernels`
 checks that rather than assuming it.)
@@ -1075,17 +1075,17 @@ both `O(n M^2)` with nothing larger than `M x n` alive. `tr W^{-1}` for (9.19) i
 **Where the jitter goes, and why it is not negligible.** Sec. 9.5 loads
 `Kuu -> Kuu + j * mean(diag Kuu) I`, and that loading is itself a function of
 `theta` (through `s2`), so the honest `dKuu/dtheta` carries
-`+ j * mean(diag dKuu) I`. The tempting argument for dropping it — `j` is
-`1e-10`, so who cares — is wrong, and it is worth seeing why, because the same
+`+ j * mean(diag dKuu) I`. The tempting argument for dropping it (`j` is
+`1e-10`, so who cares) is wrong, and it is worth seeing why, because the same
 trap appears anywhere a regularizer is differentiated.
 
 The term does not enter the gradient on its own. It enters contracted against
 `S = P H P^T`, and `P = Kuu^{-1} Kuf` carries an inverse, so the omitted
-contribution scales like `j * ||P||^2` — with the *square* of `Kuu`'s
+contribution scales like `j * ||P||^2`, with the *square* of `Kuu`'s
 conditioning, not with `j` alone. It was found the way such things should be
 found: a finite-difference check that RBF passed and Periodic failed, at seven
 inducing points that a period-2 kernel sees as near-duplicates
-(`cond(Kuu) ~ 6e4`). The log-`s2` gradient came out `1.3e-4` relative off — five
+(`cond(Kuu) ~ 6e4`). The log-`s2` gradient came out `1.3e-4` relative off, five
 orders of magnitude larger than `j`, and flat in `eps`, which is the signature
 of a real error rather than of finite-difference truncation (truncation shrinks
 and then grows again as `eps` falls; this did neither).
@@ -1096,7 +1096,7 @@ but only for a reason worth naming: every kernel here that *has* an input
 derivative is stationary, so `mean(diag Kuu)` does not depend on `Z` at all. A
 non-stationary kernel with a `dK_dX1` would need it.
 
-**The check.** `tests/test_sparse.py` central-differences all three blocks —
+**The check.** `tests/test_sparse.py` central-differences all three blocks:
 hyperparameters, `log sigma^2`, and every coordinate of `Z` at three random
 inducing sets each, for RBF, both differentiable Materns, RQ, Periodic, a sum
 and a product in 1D, and for RBF and ARD in 2D. The
@@ -1122,7 +1122,7 @@ Lambda := diag(Kff - Qff),      q(f) = N(0, Qff + Lambda).                      
 
 `Qff + Lambda` has the exact marginal variances `k(x_i, x_i)` of the true prior
 and Nystrom's rank-`M` structure everywhere off the diagonal. That is the whole
-idea, and it is a *different prior*, not a bound on this one — which is why the
+idea, and it is a *different prior*, not a bound on this one, which is why the
 objective is an ordinary log evidence:
 
 ```
@@ -1133,7 +1133,7 @@ Two consequences follow immediately and both are testable. There is no Jensen
 step anywhere in (9.21)–(9.22), so `L_FITC` is not a lower bound on `log p(y)`
 and not an upper one either: `Qff <= Kff` pushes it up (the DTC effect of
 Sec. 9.3) and `+Lambda` pushes it back down, and neither wins in general.
-`tests/test_sparse.py` exhibits both signs on one dataset — 253 nats below the
+`tests/test_sparse.py` exhibits both signs on one dataset: 253 nats below the
 exact evidence at `M = 16`, 1.1 nats above it at `M = 32`. And `Z` now enter the
 *model*, so the Sec. 9.2 argument that they cannot overfit does not apply to
 them: optimizing `Z` here is model selection, with everything that implies.
@@ -1148,8 +1148,8 @@ c := L_B^{-1} A D^{-1} y.                                                       
 
 Every Sec. 9.5 formula survives the substitution unchanged in form:
 `log|W| = SUM_i log D_i + 2 SUM_i log (L_B)_ii`, `y^T W^{-1} y = SUM_i y_i^2/D_i
-- c^T c`, and the predictive equations (9.12) are *identical* — `mean = tmp^T c`,
-`var = diag(K**) - colsum(As^2) + colsum(tmp^2)` — because the derivation of
+- c^T c`, and the predictive equations (9.12) are *identical* (`mean = tmp^T c`,
+`var = diag(K**) - colsum(As^2) + colsum(tmp^2)`) because the derivation of
 (9.10) never assumed `D` was constant. So `gp/sparse.py` implements both methods
 in one code path with one branch, in `fit`, on what goes into `D`.
 
@@ -1165,7 +1165,7 @@ dL_FITC = 1/2 tr[ H_0 dW ],    dW = dQff + diag( dKff_diag - diag(dQff) )
 The `-diag(h)` is the entire content of FITC: `Lambda`'s dependence on `theta`
 and `Z` cancels the diagonal of `dQff` exactly, so **FITC's `H` has a zero
 diagonal**. The model has stopped caring how well `Qff` reproduces `Kff` at the
-data — it gets that right by construction, at every `Z`, for free. Setting
+data: it gets that right by construction, at every `Z`, for free. Setting
 
 ```
 v := sigma^{-2} 1   (VFE)          v := -h   (FITC),        H := H_0 + diag(v)
@@ -1183,7 +1183,7 @@ with `R = P H` and `S = P H P^T` as in (9.17). Check the VFE column against
 dk(x_i,x_i)`, which is the trace penalty. One vector is the difference between
 the two methods' hyperparameter and `Z` gradients. The `Z` block is unchanged in
 *form* for a second reason worth stating: `Kff` does not depend on `Z` under
-either method, so the `v` term simply is not there — `Lambda` moves with `Z`,
+either method, so the `v` term simply is not there: `Lambda` moves with `Z`,
 but only through `Qff`, which `R` and `S` already carry.
 
 **The noise block is where they part.** For (9.22), `dW/d sigma^2 = I` and
@@ -1206,7 +1206,7 @@ algebra says.
 The mechanism in words: a sparse model has variation it cannot explain. VFE can
 only call it noise, and `sigma^2` is one number shared by every data point, so
 calling it noise is expensive and honest. FITC has `Lambda`, which is `n` free
-non-negative numbers — a per-point noise level it never has to justify — so it
+non-negative numbers (a per-point noise level it never has to justify), so it
 charges the misfit there and leaves `sigma^2` to fit whatever is left. The
 result is a noise variance biased low and, where the data actually are,
 predictive intervals too narrow. `experiments/fitc.py` measures both, and also
@@ -1215,7 +1215,7 @@ FITC's variance is too **wide**, so a predictive-sd average over a uniform grid
 reports it as conservative (1.215x the exact GP's) at the same `M` where
 held-out data say it is overconfident (0.956x).
 
-**What FITC is not.** It is not a worse approximation to the same posterior — it
+**What FITC is not.** It is not a worse approximation to the same posterior: it
 is a good fit to a different model, one whose prior has `n` extra variance
 parameters. Nothing above says it predicts badly in general; what it says is
 that its `sigma^2` is not the data's noise level and its error bars are not the
@@ -1224,7 +1224,7 @@ implements it to be measured, not recommended.
 
 ### 9.8 When the band does *not* relax: DTC's overconfidence
 
-Sec. 9.5 read (9.10) as a safety property — far from every inducing point the
+Sec. 9.5 read (9.10) as a safety property: far from every inducing point the
 two corrections cancel and the variance returns to the prior. The converse is
 the part that matters in practice, and it is not a caveat but a measured
 failure (`experiments/rff_vs_sparse.py`, measurement 4).
@@ -1242,7 +1242,7 @@ read out at `x*`. The margin is what makes the band relax; the second bracket
 is what the model actually claims to know.
 
 Now put an inducing point inside an empty region. Then `Q** -> k**`, the margin
-goes to zero, and the whole error bar is inherited from the second bracket —
+goes to zero, and the whole error bar is inherited from the second bracket,
 and that bracket is *not* the exact GP's posterior over `f(z)`. Under the
 variational family of Sec. 9.2, `p(f | u)` is kept exact, but the resulting
 `q(u)` in (9.9) has precision `Kuu^{-1} + sigma^{-2} Kuu^{-1} Kuf Kfu Kuu^{-1}`:
@@ -1262,7 +1262,7 @@ Measured, at the gap centre of the Sec. 11 setting (`n = 3000`, no data in
 
 Same data, same `M`, same kernel; the second is overconfident by 2.6x because
 it spent its margin. So "inducing points keep the error bar" is a statement
-about `k** - Q**`, not about inducing points — and a placement rule that
+about `k** - Q**`, not about inducing points, and a placement rule that
 follows the *data* (quantiles, a random subset of `X`) preserves it for free,
 while one that follows the *domain* does not. This is also the sense in which
 (9.10) is the DTC predictive rather than the exact posterior: the variational
@@ -1285,8 +1285,8 @@ predictive distribution being conservative pointwise. It is not.
 
 Everything above this section rests on one structural fact: a Gaussian prior
 and a Gaussian likelihood give a Gaussian posterior, so Sec. 1's conditioning
-formula does the whole job. Replace $p(y_i \mid f_i)$ with anything else —
-Bernoulli labels, Poisson counts — and the posterior
+formula does the whole job. Replace $p(y_i \mid f_i)$ with anything else
+(Bernoulli labels, Poisson counts) and the posterior
 
 $$p(f \mid y) \;=\; \frac{p(y \mid f)\, \mathcal{N}(f \mid 0, K)}{p(y)},
 \qquad p(y) = \int p(y \mid f)\, \mathcal{N}(f \mid 0, K)\, df$$
@@ -1310,15 +1310,15 @@ $$\nabla \Psi = \nabla \log p(y \mid f) - K^{-1} f,
 \qquad
 W \equiv -\nabla\nabla \log p(y \mid f),$$
 
-and $W$ is **diagonal** because the likelihood factorizes over the observations
-— that single fact is what makes everything below $O(n^3)$ rather than worse.
+and $W$ is **diagonal** because the likelihood factorizes over the observations;
+that single fact is what makes everything below $O(n^3)$ rather than worse.
 Setting the gradient to zero gives the mode equation
 
 $$\boxed{\;\hat f \;=\; K \,\nabla \log p(y \mid \hat f)\;}\tag{10.1}$$
 
 which is worth reading before solving: the posterior mode is the kernel matrix
 applied to the likelihood's own residual, exactly as the GP regression mean is
-$K(K+\sigma^2 I)^{-1}y$. It is also a free correctness check on any solver —
+$K(K+\sigma^2 I)^{-1}y$. It is also a free correctness check on any solver:
 `LaplaceFit.stationarity` evaluates both sides by different routes and reports
 the gap.
 
@@ -1360,7 +1360,7 @@ eigenvalue. $W^{1/2}$ is real precisely because the likelihood is log-concave,
 which is where that assumption is actually spent.
 
 The Newton direction is an ascent direction ($\Psi$ concave), but the full step
-can overshoot when the curvature moves quickly — Poisson's $W = e^f$ changes by
+can overshoot when the curvature moves quickly: Poisson's $W = e^f$ changes by
 $e$ for every unit of $f$. Damping is done in $a$ coordinates rather than $f$:
 since $f = Ka$ is linear, the convex combination $a_t = a + t(a^{\text{new}}-a)$
 maps to $f_t = f + t(f^{\text{new}}-f)$, so $\Psi(f_t) = \sum_i \log p(y_i \mid
@@ -1391,7 +1391,7 @@ The log-determinant is free once $B$ has been factorized for the Newton step.
 p(y)$ by a KL divergence, always; (10.4) is a saddle-point expansion, and its
 error is whatever the posterior's departure from Gaussianity contributes, with
 no sign guaranteed by the derivation. Empirically, on the logit likelihood, it
-comes out **one-signed and negative** — the true posterior has heavier tails
+comes out **one-signed and negative**: the true posterior has heavier tails
 than the Gaussian fitted at its mode, so the fitted Gaussian's normalizer is
 too small. Sec. 16 measures that: $-0.007$ nats at $s^2 = 0.25$ growing to
 $-0.173$ at $s^2 = 64$, against an importance-sampling estimate of the exact
@@ -1404,8 +1404,8 @@ The latent at a new point is Gaussian under $q$, with
 $$\mathbb{E}_q[f_*] = k_*^\top K^{-1}\hat f = k_*^\top \nabla\log p(y\mid \hat f)
 \tag{10.5}$$
 
-by the mode equation (10.1) — the same shape as GP regression's $k_*^\top
-\alpha$, with the likelihood residual in place of $(K+\sigma^2I)^{-1}y$ — and,
+by the mode equation (10.1) (the same shape as GP regression's $k_*^\top
+\alpha$, with the likelihood residual in place of $(K+\sigma^2I)^{-1}y$) and,
 substituting (10.2),
 
 $$\mathbb{V}_q[f_*] = k_{**} - k_*^\top (K + W^{-1})^{-1} k_*
@@ -1414,7 +1414,7 @@ $$\mathbb{V}_q[f_*] = k_{**} - k_*^\top (K + W^{-1})^{-1} k_*
 Read (10.6) as the usual variance reduction with the likelihood's *local*
 curvature standing in for the noise precision. Where an observation is
 confidently classified, $W_{ii} \to 0$ and that point removes almost no
-variance — which is why a GP classifier stays uncertain in a region of
+variance, which is why a GP classifier stays uncertain in a region of
 saturated labels, and is the honest behaviour rather than a defect.
 
 Finally, the quantity actually wanted is usually not $f_*$ but
@@ -1428,7 +1428,7 @@ $g(\mu_*)$ is a real error and a one-signed one: $\sigma$ is concave above its
 inflection and convex below, so Jensen puts $\pi_*$ strictly closer to $1/2$
 than $\sigma(\mu_*)$ at every point. Sec. 16 measures a gap of 0.078 in
 probability where the approximation's own error against the exact answer is
-0.034 — the shortcut costs more than the approximation does.
+0.034: the shortcut costs more than the approximation does.
 
 ### 10.5 Hyperparameter gradients: the implicit term, and its sign
 
@@ -1464,7 +1464,7 @@ $$\boxed{\ \frac{\partial \log \hat Z}{\partial \theta_j}
 \qquad R \equiv (K + W^{-1})^{-1} = W^{1/2}B^{-1}W^{1/2}.\ }$$
 
 $R$ is the same $B$-Cholesky the fit already has, so $K$ is still never
-factorized — the point Sec. 10.2 made about the mode, carried through to the
+factorized, the point Sec. 10.2 made about the mode, carried through to the
 gradient.
 
 **Sensitivity to the mode.** $\Psi$ is stationary at $\hat f$, so only the
@@ -1487,7 +1487,7 @@ R&W (5.23) prints this with a minus sign while defining $W = -\nabla\nabla\log p
 on the previous page; the two are not consistent, and GPML's `infLaplace` uses
 the $+\tfrac12$ form. Rather than pick by authority, `tests/test_laplace.py`
 runs the flipped sign against a central difference of $\log\hat Z$ itself and
-requires it to *fail* — the wrong sign yields a vector that points broadly the
+requires it to *fail*: the wrong sign yields a vector that points broadly the
 right way, which is exactly why it survives a casual check.
 
 **Sensitivity of the mode to $\theta$.** Differentiate the mode equation
@@ -1500,7 +1500,7 @@ $$\frac{\partial \hat f}{\partial\theta_j}
 \frac{\partial \hat f}{\partial\theta_j}
 = (I + KW)^{-1}\frac{\partial K}{\partial\theta_j}a .$$
 
-And $(I+KW)^{-1} = I - KR$ — check by expanding, using $R = (I+WK)^{-1}W$ — so
+And $(I+KW)^{-1} = I - KR$ (check by expanding, using $R = (I+WK)^{-1}W$), so
 the implicit term costs nothing new: the same $R$, and no $W^{-1}$ anywhere.
 That last point is not cosmetic. A confidently-classified Bernoulli point has
 $W_i$ at $10^{-16}$, and $W^{-1}$ would be the only badly conditioned object in
@@ -1508,7 +1508,7 @@ a derivation that has otherwise been careful to avoid one.
 
 The diagonal $[(K^{-1}+W)^{-1}]_{ii}$ is read off $K - KRK$ (Woodbury once
 more). Total cost: one extra $O(n^3)$ for $R$ and $KR$, then $O(n^2)$ per
-hyperparameter — against $O(n^3)$ *per grid point*, so the gradient pays for
+hyperparameter, against $O(n^3)$ *per grid point*, so the gradient pays for
 itself at three grid points and its cost is flat in the parameter count where
 the grid's is exponential.
 
@@ -1520,7 +1520,7 @@ and only the explicit box is being tested); it agrees with central differences
 to $3.3\times10^{-6}$ of the gradient's own magnitude in the worst of fifteen
 likelihood $\times$ kernel cells (where it is not); and deleting the implicit
 term, or flipping its sign, moves that disagreement to $2.8\times10^{-2}$ and
-$5.5\times10^{-2}$ — four orders of magnitude of room between right and
+$5.5\times10^{-2}$, four orders of magnitude of room between right and
 plausible-but-wrong.
 
 The criterion is disagreement relative to the *gradient's* magnitude, not a
@@ -1535,11 +1535,11 @@ labels, an RBF kernel: the $21\times17$ grid spends 357 fits and reports
 $\log\hat Z = -14.7613$; Adam from three different starts spends 250 each and
 all three land on $(\hat s^2, \hat\ell) = (2.481, 0.762)$ at $-14.7513$. Same
 optimum, found between grid points, and no sign of the multimodality Sec. 9
-found under a Gaussian likelihood — on *this* surface.
+found under a Gaussian likelihood, on *this* surface.
 
 The three-parameter case is the one that argues for the gradient, and it argues
 for something more specific than speed. A $13^3$ RationalQuadratic grid spends
-$2197$ fits and returns $\alpha = 50$ — **the top of its own grid**, which
+$2197$ fits and returns $\alpha = 50$, **the top of its own grid**, which
 `on_edge` flags. Adam spends 250 and beats it ($-14.7515$ against $-14.7708$),
 but the three ascents finish at $\alpha = 57.8$, $63.6$ and $771$ while agreeing
 on $s^2$ to 0.2%, on $\ell$ to 0.5% and on the evidence to $0.003$ nats. Neither
@@ -1553,7 +1553,7 @@ of hiding it behind a boundary argmax.
 
 **Expectation propagation is not implemented.** On binary classification EP is
 usually the more accurate approximation, and often by more than the gap Sec. 16
-measures — so those numbers are what *Laplace* costs, not what approximate
+measures, so those numbers are what *Laplace* costs, not what approximate
 inference costs.
 
 **Nothing here is sparse.** Every quantity above factorizes an $n\times n$
@@ -1570,11 +1570,11 @@ sampler stops rather than where the approximation does.
 
 ## 11. Exercises
 
-Five problems whose answers are already somewhere in this repo — as a line of
+Five problems whose answers are already somewhere in this repo, as a line of
 code, a measured number, or a test. Solutions are collapsed; each one ends with
 the check that keeps it honest.
 
-### Exercise 1 — Leave-one-out without refitting
+### Exercise 1: Leave-one-out without refitting
 
 `GPRegressor.loo` returns, for every training point, the predictive
 distribution of the GP refit on the *other* $n-1$ points, at the cost of one
@@ -1608,7 +1608,7 @@ $$[\tilde K^{-1}]_{ii} = \big(\tilde K_{ii} - \tilde K_{i,-i}\tilde K_{-i,-i}^{-
 The bracket is exactly the conditional variance of Sec. 1: it *is*
 $\operatorname{Var}[y_i \mid y_{-i}]$, the posterior variance at $x_i$ of a GP
 conditioned on the other points, noise included. So the LOO variance is not
-merely computable from $\tilde K^{-1}$ — it is a diagonal entry of
+merely computable from $\tilde K^{-1}$: it is a diagonal entry of
 $\tilde K^{-1}$, upside down. Nothing about leaving a point out is new work;
 Gaussian conditioning already did it.
 
@@ -1641,16 +1641,16 @@ can be maximized by a model that is confident and wrong out of sample (the CO2
 extrapolation in §5 of the README is exactly that failure), while
 $\sum_i \log p(y_i \mid y_{-i})$ penalizes over-confidence point by point.
 R&W Sec. 5.4.2 makes the same argument, adding that LOO-CV is more robust when
-the model is misspecified — which, for a hand-chosen kernel, it always is.
+the model is misspecified, which, for a hand-chosen kernel, it always is.
 
 *Check it:* `tests/test_gp.py::test_closed_form_loo_matches_brute_force_refits`
 compares both returned quantities against $n$ actual refits on the other
 $n-1$ points, and `::test_closed_form_loo_matches_brute_force_heteroscedastic`
-does it again with per-point noise — both to $10^{-8}$.
+does it again with per-point noise, both to $10^{-8}$.
 
 </details>
 
-### Exercise 2 — The other optimum ML-II can fall into
+### Exercise 2: The other optimum ML-II can fall into
 
 `experiments/multistart.py` shows the evidence of an RBF + noise model on 12
 sparse points having two optima: a short-lengthscale "it's signal" one at
@@ -1660,7 +1660,7 @@ exercise identifies the second one exactly.
 **(a)** Let $\ell \to \infty$ with $s^2$ and $\sigma^2$ fixed. Show
 $\tilde K \to s^2 \mathbf{1}\mathbf{1}^\top + \sigma^2 I$, and use
 Sherman–Morrison and the matrix determinant lemma to write the log marginal
-likelihood in closed form — no linear algebra left.
+likelihood in closed form, no linear algebra left.
 
 **(b)** Maximize that expression over $s^2$ and $\sigma^2$ for data with
 $\bar y \approx 0$. What does $s^2$ do, and what does $\sigma^2$ become?
@@ -1685,7 +1685,7 @@ hence
 $$\log p(y) = -\frac{1}{2\sigma^2}\Big(y^\top y - \frac{s^2 (\textstyle\sum_i y_i)^2}{\sigma^2 + n s^2}\Big) - \frac{n-1}{2}\log \sigma^2 - \frac{1}{2}\log(\sigma^2 + n s^2) - \frac{n}{2}\log 2\pi.$$
 
 Only two scalars of the data survive: $y^\top y$ and $\sum_i y_i$. An infinitely
-long lengthscale is a model with one degree of freedom — a constant — plus
+long lengthscale is a model with one degree of freedom (a constant) plus
 noise.
 
 **(b)** The only place $s^2$ helps is the term $s^2(\sum y_i)^2/(\sigma^2+ns^2)$,
@@ -1699,13 +1699,13 @@ $$\mathrm{LML}^* = -\frac{n}{2}\Big[1 + \log\big(2\pi\, y^\top y/n\big)\Big].$$
 
 **(c)** With $n = 12$ and $y^\top y/n = 0.577$ this is $-13.73$. The README's
 "noise-mode single start" row is $-13.74$, at a fitted $\ell = 98$ on a domain
-of width 8 — i.e. numerically infinite. So the second optimum is not a rival
+of width 8, i.e. numerically infinite. So the second optimum is not a rival
 *explanation* with an interesting lengthscale; it is the flat plateau at the
 end of the lengthscale axis, where the model has given up and called the data
 noise. That is why the fix is multi-start and not a better local optimizer: the
 plateau is genuinely, correctly flat, gradient information there points nowhere
 useful, and the only way out is to start somewhere else. It is also why the
-evidence gap ($8.3$ nats) is large — these are not two nearby fits.
+evidence gap ($8.3$ nats) is large: these are not two nearby fits.
 
 *Check it:* `tests/test_gp.py::test_evidence_at_a_huge_lengthscale_matches_the_rank_one_closed_form`
 pins (a) against `GPRegressor` at $\ell = 10^6$ to $10^{-8}$, and
@@ -1715,7 +1715,7 @@ plateau value.
 
 </details>
 
-### Exercise 3 — Warping preserves positive definiteness (and where that argument runs out)
+### Exercise 3: Warping preserves positive definiteness (and where that argument runs out)
 
 **(a)** Let $k$ be a positive semi-definite kernel on $\mathcal{U}$ and let
 $u : \mathcal{X} \to \mathcal{U}$ be *any* map. Show that
@@ -1728,7 +1728,7 @@ to work for.
 
 **(c)** The Gibbs kernel of `gp/kernels.py` gives every input its own
 lengthscale $\ell(x)$. Explain why (a) does **not** establish that it is PSD,
-and say what does — in particular, what job the prefactor
+and say what does, in particular, what job the prefactor
 $\sqrt{2\ell(x)\ell(x')/(\ell(x)^2+\ell(x')^2)}$ is doing.
 
 <details>
@@ -1739,7 +1739,7 @@ $\sqrt{2\ell(x)\ell(x')/(\ell(x)^2+\ell(x')^2)}$ is doing.
 $$\sum_{i,j} c_i c_j\, k'(x_i,x_j) = \sum_{i,j} c_i c_j\, k(u(x_i), u(x_j)) \ge 0,$$
 
 because the right-hand side is the PSD quadratic form of $k$ evaluated at the
-points $u(x_1),\dots,u(x_n) \in \mathcal{U}$. Nothing is required of $u$ — not
+points $u(x_1),\dots,u(x_n) \in \mathcal{U}$. Nothing is required of $u$: not
 continuity, not injectivity, not even measurability. Repeated images are fine:
 if $u(x_1) = u(x_2)$ the Gram matrix is singular, which is permitted (*semi*-
 definite), and it says the prior treats those two inputs as the same point.
@@ -1747,7 +1747,7 @@ definite), and it says the prior treats those two inputs as the same point.
 **(b)** Take $u(x) = (\cos(2\pi x/p), \sin(2\pi x/p))$, the wrapping of the
 line onto a circle, and $k$ the RBF on $\mathbb{R}^2$. Then
 $\lVert u(x)-u(x')\rVert^2 = 4\sin^2(\pi(x-x')/p)$, so
-$k(u(x),u(x')) = s^2\exp(-2\sin^2(\pi(x-x')/p)/\ell^2)$ — the periodic kernel
+$k(u(x),u(x')) = s^2\exp(-2\sin^2(\pi(x-x')/p)/\ell^2)$, the periodic kernel
 exactly, PSD for free. The alternative route, showing directly that
 $\exp(-2\sin^2(\pi\tau/p)/\ell^2)$ has a non-negative Fourier transform in
 $\tau$ (Bochner, Sec. 8.1), is true but real work; MacKay's construction gets
@@ -1756,8 +1756,8 @@ ones with operations that preserve the quadratic form (sums, products,
 warpings) rather than verifying each from scratch.
 
 **(c)** The Gibbs kernel is not $k(u(x),u(x'))$ for any fixed base kernel $k$
-and map $u$. Its *shape* changes from point to point — a wide bump near inputs
-where $\ell$ is large, a narrow one where $\ell$ is small — and (a) only ever
+and map $u$. Its *shape* changes from point to point (a wide bump near inputs
+where $\ell$ is large, a narrow one where $\ell$ is small), and (a) only ever
 relabels inputs, it never reshapes the kernel. Composition arguments cannot
 produce a nonstationary kernel out of a stationary one.
 
@@ -1765,7 +1765,7 @@ What does work is Gibbs's (1997) construction, which builds the kernel as an
 honest inner product: place a Gaussian basis function of width $\ell(x)$ at
 every input and integrate their product over the whole line. That integral
 *is* $\int \phi_x(u)\phi_{x'}(u)\,du$, manifestly a PSD form, and evaluating it
-in closed form produces both factors — the exponential
+in closed form produces both factors: the exponential
 $\exp(-(x-x')^2/(\ell(x)^2+\ell(x')^2))$ **and** the prefactor
 $\sqrt{2\ell(x)\ell(x')/(\ell(x)^2+\ell(x')^2)}$. So the prefactor is not
 cosmetic normalization: it is part of what the overlap integral evaluates to,
@@ -1776,11 +1776,11 @@ $\ell \equiv$ const case collapse *exactly* to the RBF (the prefactor becomes
 *Check it:* `tests/test_kernels.py::test_kernel_matrices_are_positive_semidefinite`
 asserts a non-negative spectrum for every kernel in the library, and
 `::test_gibbs_recovers_rbf_exactly_when_the_lengthscale_is_constant` pins the
-$b = 0$ collapse — which a missing or mistyped prefactor fails.
+$b = 0$ collapse, which a missing or mistyped prefactor fails.
 
 </details>
 
-### Exercise 4 — Why random features starve the error bars
+### Exercise 4: Why random features starve the error bars
 
 Sec. 8.5 reports that with $D$ fixed and $n$ large, the RFF posterior variance
 collapses *everywhere*, including far from the data where the exact GP returns
@@ -1793,7 +1793,7 @@ exact identity for $\lVert z(x)\rVert^2$ established in Sec. 8.2.
 
 **(b)** Argue that for data covering the input region,
 $\lambda_{\min}(Z^\top Z)$ grows linearly in $n$, and conclude the rate at
-which the RFF posterior variance goes to zero — at **every** $x_*$.
+which the RFF posterior variance goes to zero, at **every** $x_*$.
 
 **(c)** Where does the exact GP's variance go instead, and why does the
 argument in (b) not apply to it?
@@ -1803,7 +1803,7 @@ argument in (b) not apply to it?
 
 **(a)** $A$ is symmetric positive definite, so
 $z^\top A^{-1} z \le \lVert z\rVert^2/\lambda_{\min}(A)$. By the Pythagorean
-identity of Sec. 8.2, $\lVert z(x)\rVert^2 = s^2$ *exactly*, for every $x$ —
+identity of Sec. 8.2, $\lVert z(x)\rVert^2 = s^2$ *exactly*, for every $x$,
 not in expectation. Hence
 
 $$\operatorname{Var}[f(x_*)] \;\le\; \frac{\sigma^2 s^2}{\lambda_{\min}(Z^\top Z) + \sigma^2} \qquad\text{for every } x_*.$$
@@ -1824,7 +1824,7 @@ the prior has exactly $D$ degrees of freedom in total, $n \gg D$ observations
 pin down all of them, and once every direction of $w$ is determined there is
 nothing left anywhere for the model to be uncertain about. Note $M$ is
 nonsingular precisely when the $D$ features are linearly independent as
-functions on the input distribution — so this is not a pathological case, it is
+functions on the input distribution, so this is not a pathological case, it is
 the generic one.
 
 **(c)** The exact GP's posterior variance at $x_*$ is
@@ -1839,12 +1839,12 @@ the error bars are the first thing to notice.
 The practical reading is the one Sec. 8.5 states: RFF approximates the posterior
 *mean* cheaply, and its uncertainty is trustworthy only while $D$ is large
 relative to the number of directions the data determine. `experiments/rff.py`
-measures the failure at $n = 3000$ with a gap in the inputs — exact posterior
+measures the failure at $n = 3000$ with a gap in the inputs: exact posterior
 sd at the gap centre $0.97$, $D = 2048$ gives $0.94$, $D = 64$ gives $0.088$.
 
 </details>
 
-### Exercise 5 — The constant in the heteroscedastic fit
+### Exercise 5: The constant in the heteroscedastic fit
 
 `experiments/heteroscedastic.py` fits a second GP to $z_i = \log r_i^2$, the
 log-squared leave-one-out residuals, and then adds $1.2704$ to its prediction
@@ -1855,7 +1855,7 @@ fractional moments of $\chi^2_1$ are available in closed form; differentiate
 them at $0$.)
 
 **(b)** Why must the correction be applied, and what exactly goes wrong
-without it — quantitatively?
+without it, quantitatively?
 
 **(c)** The residuals are the *leave-one-out* residuals, not the in-sample
 ones. Why?
@@ -1880,11 +1880,11 @@ does not depend on $s$ at all.
 
 **(b)** Because a GP fitted to the $z_i$ estimates $\mathbb{E}[\log r^2]$, which
 by (a) is $\log s^2(x) - 1.2704$, not $\log s^2(x)$. Exponentiating without
-correcting returns $s^2(x)\,e^{-1.2704} = 0.281\,s^2(x)$ — every noise variance
+correcting returns $s^2(x)\,e^{-1.2704} = 0.281\,s^2(x)$: every noise variance
 too small by a factor $3.56$, so every error bar too narrow by $\sqrt{3.56} =
 1.89$. That failure is invisible to any shape or smoothness check: the noise
 *profile* would be exactly right, the whole curve just sits too low, and the
-only symptom is under-coverage — which is the one thing the heteroscedastic fit
+only symptom is under-coverage, which is the one thing the heteroscedastic fit
 exists to fix. Constant bias, silent failure, one line of correction.
 
 The reason it is a constant at all is worth keeping: taking logs turns the
@@ -1893,8 +1893,8 @@ which is exactly the condition under which a homoscedastic GP is the right
 model for the second stage. The bias is the price of that convenience, and it
 is a known number rather than something to estimate.
 
-**(c)** An interpolating GP drives its in-sample residuals toward zero — with
-small noise it can pass arbitrarily close to every training point — so
+**(c)** An interpolating GP drives its in-sample residuals toward zero (with
+small noise it can pass arbitrarily close to every training point), so
 in-sample $r_i^2$ measures how flexible the first-stage fit was, not how noisy
 the data are, and the second stage would inherit a badly under-estimated noise
 floor. The LOO residuals of Exercise 1 are predictions of held-out points, so
@@ -1916,7 +1916,7 @@ consequence.
 
 - C. E. Rasmussen and C. K. I. Williams, *Gaussian Processes for Machine
   Learning*, MIT Press, 2006. (Conditioning, ML-II and its gradient, Cholesky
-  algorithm, Matern family — Ch. 2, 4, 5, Apx. A.)
+  algorithm, Matern family: Ch. 2, 4, 5, Apx. A.)
 - D. J. C. MacKay, *Introduction to Gaussian Processes*, 1998. (Periodic
   kernel via the circle warping.)
 - Y. Cho and L. K. Saul, "Kernel Methods for Deep Learning," *NeurIPS* 2009.

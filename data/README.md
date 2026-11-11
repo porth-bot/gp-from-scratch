@@ -1,6 +1,6 @@
 # Data
 
-`co2_mm_mlo.txt` — monthly mean atmospheric CO2 at Mauna Loa Observatory,
+`co2_mm_mlo.txt`: monthly mean atmospheric CO2 at Mauna Loa Observatory,
 Hawaii (March 1958 – present), in ppm. Retrieved 2026-07-03 from
 https://gml.noaa.gov/ccgg/trends/data.html
 (direct file: https://gml.noaa.gov/webdata/ccgg/trends/co2/co2_mm_mlo.txt).
