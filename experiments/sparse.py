@@ -30,10 +30,11 @@ Five measurements:
 3. **Where the inducing points end up**, per M, against the 50/50 split a
    purely geometric method would give. The expectation going in was that they
    would cluster in the fast half. They barely do: 56% of them at M=64, a
-   spacing ratio of 1.33x for a 5x frequency ratio, and 1.0-1.1x at every
-   smaller M. Two follow-ups try to say why, and one of them fails.
+   spacing ratio of 1.15x for a 5x frequency ratio, and no trend toward it
+   at smaller M (1.02x to 1.56x). Two follow-ups try to say why, and one of
+   them fails.
 4. **A density control** -- same target, data drawn 3:1 toward the *slow*
-   half. It reverses the sign of the asymmetry (41% in the fast half, Z 1.44x
+   half. It reverses the sign of the asymmetry (39% in the fast half, Z 1.71x
    denser on the slow side), so a 3:1 density skew outweighs the entire
    difficulty effect. Alongside it, a finite-difference split of dF/dZ into
    its two terms, written to check whether the force on Z is simply blind to
