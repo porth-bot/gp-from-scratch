@@ -2073,9 +2073,11 @@ def _sec16_gradient_rows():
 def test_section_16_gaussian_control_is_exact():
     c = log("laplace")["control"]
     row = cells(_sec16(), "max abs. difference")
-    assert_formats_to(c["mean"], row[1], "Sec. 16 control mean diff")
-    assert_formats_to(c["var"], row[2], "Sec. 16 control var diff")
-    assert_formats_to(c["log_ml"], row[3], "Sec. 16 control log p(y) diff")
+    # Rounding residue, so the claim is the bound and not the digits: they moved
+    # (mean 1.8e-14 -> 2.6e-14) when an OS update changed the BLAS.
+    for key, cell in zip(("mean", "var", "log_ml"), row[1:4]):
+        assert cell.startswith("< "), f"Sec. 16 control {key}: {cell!r} is not a bound"
+        assert c[key] < float(cell[2:]), f"Sec. 16 control {key} diff {c[key]}"
     assert int(row[4]) == c["n_iter"] == 2
     assert "Two iterations" in _sec16()
 

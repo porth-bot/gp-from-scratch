@@ -196,6 +196,23 @@ def test_the_mode_is_unique(start):
         base.log_marginal_likelihood(), abs=1e-9)
 
 
+def test_the_last_newton_step_is_not_lost_to_rounding():
+    """At the mode Psi is flat, so the final full step can come out an ulp
+    *lower* than the point it improves on. A line search that demands
+    psi_try >= psi then halves that step until the tie breaks its way and stops
+    short: f was off by 4e-9 from one start and the evidence by 1e-9, because
+    log|B| is first order in an error Psi is second order in. Which start is
+    hit depends on the BLAS's last bits, hence a sweep rather than one value."""
+    X, y = _classification_data()
+    base = LaplaceGP(RBF(s2=4.0, l=1.0), Bernoulli()).fit(X, y, tol=1e-14)
+    for start in np.linspace(-5, 5, 81):
+        m = LaplaceGP(RBF(s2=4.0, l=1.0), Bernoulli()).fit(
+            X, y, f_init=np.full(len(y), start))
+        # 1e-10 in Psi leaves ~1e-5 in f before the last step and, Newton being
+        # quadratic, ~1e-10 after it.
+        assert np.abs(m.fit_.f - base.fit_.f).max() < 1e-9, f"start {start}"
+
+
 def test_the_objective_never_decreases():
     """What the line search is for. A bare Newton step on a Poisson likelihood
     (curvature e^f) can overshoot, and an objective that goes down is how that

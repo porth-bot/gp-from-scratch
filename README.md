@@ -1039,7 +1039,7 @@ must reproduce `GPRegressor`, through entirely separate code, and it does:
 
 | | predictive mean | predictive variance | $\log p(y)$ | Newton iterations |
 |---|---|---|---|---|
-| max abs. difference | 1.8e-14 | 1.8e-15 | 1.4e-14 | 2 |
+| max abs. difference | < 1e-13 | < 1e-13 | < 1e-13 | 2 |
 
 Two iterations because $\Psi$ is exactly quadratic there, so Newton is exact in
 one and the second one detects it. This is the same discipline as §11's
@@ -1207,7 +1207,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 505 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 506 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)

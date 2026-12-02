@@ -437,12 +437,18 @@ class LaplaceGP:
             # of the f's and Psi costs no extra solve. Halving from the full
             # Newton step is the standard damping and terminates because Psi is
             # concave, so the Newton direction is an ascent direction.
+            #
+            # "Improved" allows for rounding. At the mode Psi is flat, so the
+            # last full step can evaluate an ulp below the point it improves
+            # on; rejecting it would keep an f that is off by ~sqrt(eps), which
+            # Psi cannot see but log|B| (first order in f) can.
+            slack = 8.0 * np.finfo(float).eps * max(1.0, abs(psi))
             step = 1.0
             for _ in range(50):
                 a_try = a + step * (a_new - a)
                 f_try = K @ a_try
                 psi_try = self._psi(y, f_try, a_try)
-                if psi_try >= psi:
+                if psi_try >= psi - slack:
                     break
                 step *= 0.5
             else:
