@@ -56,7 +56,7 @@ derived in Sec. 2 and checked against central differences in the tests.
 | Module | Contents |
 |---|---|
 | [`gp/gp.py`](gp/gp.py) | Exact GP regression via Cholesky; posterior mean/variance; log marginal likelihood **and** its analytic gradient (trace identity); **closed-form leave-one-out CV** (predictive mean/variance and log-CV score from the *same* factorization: O(n³) once, not n refits; R&W 5.4.2); never forms $K^{-1}$ for prediction |
-| [`gp/kernels.py`](gp/kernels.py) | RBF, Matérn (½, 3⁄2, 5⁄2), Periodic, RationalQuadratic (RBF scale mixture; → RBF as α→∞), **ARD** (per-dimension lengthscales; → isotropic RBF when equal), **Gibbs** (nonstationary: input-dependent lengthscale $\ell(x)=e^{a+bx}$, PSD for any positive $\ell(\cdot)$; → RBF exactly when $b=0$), each with analytic gradients in **log-parameter space**, plus `Sum`/`Product` composition and a **frozen-hyperparameter mask** (freeze e.g. a known period; `theta`/`grads`/`n_params` all honor it) |
+| [`gp/kernels.py`](gp/kernels.py) | RBF, Matérn (½, 3⁄2, 5⁄2), Periodic, RationalQuadratic (RBF scale mixture; → RBF as α→∞), **ARD** (per-dimension lengthscales; → isotropic RBF when equal), **Gibbs** (nonstationary: input-dependent lengthscale $\ell(x)=e^{a+bx}$, PSD for any positive $\ell(\cdot)$; → RBF exactly when $b=0$), **Linear** (Bayesian linear regression as a kernel, for trends that do not revert), each with analytic gradients in **log-parameter space**, plus `Sum`/`Product` composition and a **frozen-hyperparameter mask** (freeze e.g. a known period; `theta`/`grads`/`n_params` all honor it) |
 | [`gp/optimize.py`](gp/optimize.py) | Adam on the (negative) log evidence, with a callback for path logging, plus **multi-start ML-II** (the evidence is multimodal, §9) |
 | [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space: the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
 | [`gp/laplace.py`](gp/laplace.py) | **Non-Gaussian likelihoods** via the Laplace approximation (R&W Alg. 3.1/3.2): Bernoulli-logit, Poisson-log and a Gaussian control, a damped Newton solve that factorizes $B = I + W^{1/2}KW^{1/2}$ rather than $K$, the approximate log evidence, and predictive probabilities averaged over the latent by Gauss-Hermite quadrature, and the evidence gradient with its implicit $d\hat f/d\theta$ term (R&W Alg. 5.1) so ML-II is gradient ascent rather than a grid (§16) |
@@ -132,11 +132,13 @@ numerical necessity: near a phase mismatch the periodic log-period gradient is
 $\sim\!10^3$ at init, which destabilized Adam and made an earlier free-period
 run diverge and fall back to its initialization. With the period pinned, the
 remaining hyperparameters optimize smoothly at `lr=0.01` over 800 steps. The
-last quarter of the run is worth $+0.03$ nats or less in every arm below. Two
-of the three ML-II arms are converged there: at 2000 steps their hold-out RMSE
-moves by under 0.0001 ppm. The RationalQuadratic arm is still creeping: 2000
-steps buy it another 0.06 nats, move its RMSE by 0.0015 ppm (3.19 either way),
-shorten its trend from 107 to 105 yr and lift its coverage from 0.32 to 0.35.
+last quarter of the run is worth $+0.04$ nats or less in every arm below. Three
+of the five ML-II arms are converged there: at 2000 steps their hold-out RMSE
+moves by under 0.0001 ppm. The two RationalQuadratic arms are still creeping.
+Without the linear term, 2000 steps buy another 0.06 nats, move the RMSE by
+0.0015 ppm (3.19 either way), shorten the trend from 107 to 105 yr and lift
+coverage from 0.32 to 0.35. With it they buy 0.08 nats, move the RMSE from 3.21
+to 3.23 ppm and the trend from 69 to 66 yr, and lift coverage from 0.47 to 0.49.
 No conclusion below changes.
 
 **Honest out-of-sample evaluation.** Fit on data before 2015, forecast the
@@ -146,8 +148,10 @@ held-out 2015–2026 months (11.4 years the model never sees):
 |---|---|---|---|---|
 | hand-set init (no optimization) | - | **2.46 ppm** | **0.97** | 40 yr |
 | ML-II, trend + season + short | −177.2 → −170.9 | 8.05 ppm | 0.09 | 21 yr |
-| ML-II, + RationalQuadratic | −184.8 → **−154.7** | 3.19 ppm | 0.32 | 107 yr |
+| ML-II, + RationalQuadratic | −184.8 → −154.7 | 3.19 ppm | 0.32 | 107 yr |
 | ML-II, + RBF *(control)* | −184.7 → −161.3 | 3.22 ppm | 0.36 | 109 yr |
+| ML-II, + Linear | −176.5 → −165.5 | 5.88 ppm | 0.09 | 15 yr |
+| ML-II, + RQ + Linear | −184.1 → **−154.4** | 3.21 ppm | 0.47 | 69 yr |
 
 The result worth reporting is still the one that *isn't* clean: **ML-II raises
 the in-sample evidence and extrapolates worse.** On the three-term kernel it
@@ -174,7 +178,7 @@ variance, where the fitted RBF carries $3\times10^{-10}$. The **evidence can
 see exactly that**, preferring RQ by 6.6 nats. The 11-year forecast cannot. Two
 model-selection criteria disagreeing about a difference one of them resolves and the other cannot even detect.
 
-**And it barely moves the calibration.** The best ML-II fit covers 32% of
+**And it barely moves the calibration.** The RationalQuadratic fit covers 32% of
 held-out points inside its nominal 95% band, against the hand-set kernel's
 97%. The RMSE improved 2.5× and the error bars are still wrong by a factor. So
 the section's result stands with a sharper edge on it: ML-II maximizes
@@ -184,8 +188,28 @@ against a nominal 0.95). Reported as measured, not tuned to the held-out set. (T
 [issue #2](https://github.com/porth-bot/gp-from-scratch/issues/2), which
 predicted only the first half of that.)
 
+**A trend that does not revert helps, and is not the missing piece either.** If
+mean reversion is the mechanism, the direct remedy is a term that has none.
+`Linear` is a Gaussian prior on a slope, and its variance grows without bound
+away from the data instead of returning to a constant. Added to the three-term
+kernel, it raises the evidence by 5.4 nats and cuts the RMSE by 27%, 8.05 →
+5.88 ppm, well short of what the medium-term term does, and coverage stays at
+0.09. The trend $\ell$ gets *shorter* still, 15 yr: with a line carrying the
+long-run rise, the evidence spends the RBF on wiggle.
+
+Added to the RationalQuadratic composite, it changes the error bars and not the
+forecast. The evidence moves 0.3 nats and the RMSE is 3.21 against 3.19, but
+coverage goes from 0.32 to 0.47. The mean signed error says why. All of these
+models forecast too low, the two RQ fits by the same 2.8 ppm, which is most of
+their RMSE. What changes is the width: the mean predictive sd
+goes from 1.27 to 1.41 ppm, and the points nearest the edge come inside. The
+hand-set kernel is low by 2.2 ppm too, and covers 97% because its sd is 1.63.
+So the remaining error is a displaced level that neither a medium-term term nor
+a constant slope removes.
+
 The 2040 forecast at the top of this README uses the RationalQuadratic
-composite, the better model on both criteria that were actually measured.
+composite without the linear term: within 0.3 nats of the best evidence here,
+and the lowest RMSE of the ML-II fits.
 
 #### Building that kernel, step by step
 
@@ -1207,12 +1231,12 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 506 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 515 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
 python validate.py              # ~3 s
-python co2.py                   # ~6 min (four ML-II fits; --steps 2000 for the convergence check)
+python co2.py                   # ~6 min (six ML-II fits; --steps 2000 for the convergence check)
 python ntk_experiments.py       # ~5 s
 python sklearn_parity.py        # ~1 s  (parity + speed vs scikit-learn)
 python heteroscedastic.py       # ~1 s  (two-stage input-dependent noise)
@@ -1312,12 +1336,13 @@ monthly record), is committed, so there is nothing to download.
   and the standard remedy fixes the forecast's level but not its error bars.
   A medium-term term takes the mean-reversion pressure off the trend and the
   hold-out RMSE falls 2.5×, but
-  the fit still covers 32% of held-out points in a nominal 95% band (§2), so
-  what is left is not a missing kernel component: it is that a stationary
-  covariance is the wrong prior for an unbounded trend, and that ML-II is
-  scoring the wrong thing for this task. The honest alternatives are a
-  non-stationary trend (a linear kernel, or a mean function) and selecting on
-  predictive score rather than evidence; neither is implemented here.
+  the fit still covers 32% of held-out points in a nominal 95% band (§2).
+  This bullet used to blame the stationary trend and name a linear kernel as
+  the alternative. Measured (§2), a linear term lifts that coverage to 47% by
+  widening the band and leaves the RMSE where it was, so the non-stationary
+  trend was not the missing piece, at least not as a constant slope. What is
+  still untried is a mean function or kernel that can accelerate, and selecting
+  on predictive score rather than evidence.
 - **Non-Gaussian likelihoods reach as far as Laplace and no further.** §16 adds
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it

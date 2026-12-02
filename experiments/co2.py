@@ -29,18 +29,23 @@ kernel -- with a diagnosis attached: the evidence buys in-sample wiggle by
 SHORTENING the trend lengthscale, and an RBF trend mean-reverts beyond its
 lengthscale, so it undershoots an 11-year continued rise. R&W's own CO2 kernel
 carries a fourth, medium-term term that this one lacked, which is what would
-let the trend stay long. So the diagnosis is testable, and three composites are
+let the trend stay long. So the diagnosis is testable, and five composites are
 fitted here rather than one:
 
     base   trend + seasonal + short                    (what the repo shipped)
     rq     trend + seasonal + RationalQuadratic + short (R&W's remedy)
     rbf    trend + seasonal + RBF + short               (the control)
+    base_lin, rq_lin    base and rq with a Linear term  (a trend that cannot
+                                                         mean-revert)
 
 The control is the point. If the fix is RationalQuadratic's heavy tail -- a
 scale mixture carrying several lengthscales at once -- then an ordinary RBF in
 the same slot, with the same init, should not reproduce it. Measured below.
 
-Run:  python experiments/co2.py    (~6 min: four ML-II fits on n~700)
+The linear arms test the diagnosis from the other side: if mean reversion is
+what undershoots, a term with no mean to revert to should fix it.
+
+Run:  python experiments/co2.py    (~6 min: six ML-II fits on n~700)
 """
 
 import os
@@ -49,7 +54,7 @@ import numpy as np
 
 from common import plt, save_results, savefig
 from gp.gp import GPRegressor
-from gp.kernels import RBF, Matern, Periodic, RationalQuadratic
+from gp.kernels import RBF, Linear, Matern, Periodic, RationalQuadratic
 from gp.optimize import adam_maximize
 
 # Resolved against this file, not the working directory: the README documents
@@ -66,7 +71,7 @@ def load_co2():
     return t[keep], ppm[keep]
 
 
-def make_kernel(medium=None):
+def make_kernel(medium=None, center=None):
     """The CO2 composite, optionally with a medium-term term in the third slot.
 
     ``medium`` is None (the original three-term kernel, 8 free params),
@@ -74,24 +79,30 @@ def make_kernel(medium=None):
     seasonal and short-term components are identical in all three, and the two
     medium terms share an init (s2=0.66, l=1.2, R&W Sec. 5.4.3's values), so
     the rq-vs-rbf comparison isolates the scale mixture and nothing else.
+
+    ``center`` adds a Linear term pinned to zero there (one more free
+    parameter). Its init is a prior slope sd of 1 ppm/yr, the order of the
+    observed rise. It goes last so the other terms keep their slots in theta.
     """
     trend = RBF(s2=50.0**2, l=40.0)
     # Period frozen at 1.0 yr (known physics + gradient stability); see module docstring.
     seasonal = Periodic(s2=4.0, l=1.3, p=1.0, fixed=["p"]) * RBF(s2=1.0, l=90.0)
     short = Matern(nu=1.5, s2=0.5, l=1.0)
     if medium is None:
-        return trend + seasonal + short
-    if medium == "rq":
-        return trend + seasonal + RationalQuadratic(s2=0.66, l=1.2, alpha=0.78) + short
-    if medium == "rbf":
-        return trend + seasonal + RBF(s2=0.66, l=1.2) + short
-    raise ValueError(f"medium must be None, 'rq' or 'rbf'; got {medium!r}")
+        k = trend + seasonal + short
+    elif medium == "rq":
+        k = trend + seasonal + RationalQuadratic(s2=0.66, l=1.2, alpha=0.78) + short
+    elif medium == "rbf":
+        k = trend + seasonal + RBF(s2=0.66, l=1.2) + short
+    else:
+        raise ValueError(f"medium must be None, 'rq' or 'rbf'; got {medium!r}")
+    return k if center is None else k + Linear(s2=1.0, c=center)
 
 
-def fit(t, y, steps=800, lr=0.01, medium=None):
+def fit(t, y, steps=800, lr=0.01, medium=None, center=None):
     X = t[:, None]
     y_mean = y.mean()
-    model = GPRegressor(make_kernel(medium), noise_var=0.05)
+    model = GPRegressor(make_kernel(medium, center), noise_var=0.05)
     best, hist = adam_maximize(
         lambda p: model.lml_and_grad(X, y - y_mean, p),
         model.params, lr=lr, steps=steps,
@@ -117,45 +128,57 @@ def main(steps=800):
         resid = y[~train] - (mu + y_mean)
         rmse = float(np.sqrt(np.mean(resid**2)))
         cover = float(np.mean(np.abs(resid) < 1.96 * np.sqrt(var)))
-        return rmse, cover
+        # Is a miss a displaced mean or a narrow band? Signed error (data minus
+        # forecast) and the predictive sd it is being compared with.
+        return rmse, cover, float(np.mean(resid)), float(np.mean(np.sqrt(var)))
 
     # Reference: the hand-set kernel WITHOUT optimization (physically motivated
     # inits). This is the "prior knowledge" baseline the ML-II optima are judged
     # against on the 11-year extrapolation.
     y_mean = ytr.mean()
     ref = GPRegressor(make_kernel(), noise_var=0.05).fit(Xtr, ytr - y_mean)
-    ref_rmse, ref_cover = heldout(ref, y_mean)
+    ref_rmse, ref_cover, ref_bias, ref_sd = heldout(ref, y_mean)
     ref_trend_l = float(np.exp(ref.kernel.theta[1]))
 
     print(f"held-out 2015-{t.max():.1f} ({horizon:.1f} yr), n_train = {train.sum()}:")
     print(f"  {'model':<26} {'LML':>18}  {'RMSE':>8}  {'95% cov':>7}  {'trend l':>7}"
-          f"  {'last 1/4':>9}")
+          f"  {'last 1/4':>9}  bias / sd")
     print(f"  {'hand-set init (no opt)':<26} {'--':>18}  {ref_rmse:8.2f}  "
-          f"{ref_cover:7.2f}  {ref_trend_l:6.0f} yr")
+          f"{ref_cover:7.2f}  {ref_trend_l:6.0f} yr  {'':>9}"
+          f"  {ref_bias:+6.2f} / {ref_sd:.2f}")
 
+    # Centered on the training inputs, so the slope and the level are separate.
+    c = float(Xtr.mean())
     rows = {}
-    for medium, label in ((None, "ML-II, base"),
-                          ("rq", "ML-II, + RationalQuad"),
-                          ("rbf", "ML-II, + RBF (control)")):
-        model, ym, hist = fit(Xtr[:, 0], ytr, steps=steps, medium=medium)
+    for arm, medium, center, label in (
+            ("base", None, None, "ML-II, base"),
+            ("rq", "rq", None, "ML-II, + RationalQuad"),
+            ("rbf", "rbf", None, "ML-II, + RBF (control)"),
+            ("base_lin", None, c, "ML-II, + Linear"),
+            ("rq_lin", "rq", c, "ML-II, + RQ + Linear")):
+        model, ym, hist = fit(Xtr[:, 0], ytr, steps=steps, medium=medium,
+                              center=center)
         lml0, lml_best = hist[0], max(hist)
         # ML-II must improve the evidence it is optimizing, in every arm.
         assert lml_best > lml0, f"{label}: ML-II must improve the marginal likelihood"
-        rmse, cover = heldout(model, ym)
+        rmse, cover, bias, sd = heldout(model, ym)
         trend_l = float(np.exp(model.kernel.theta[1]))
         # How much of the climb arrived in the last quarter of the run: the
         # cheap, always-printed version of "is 800 steps enough?". The
-        # expensive version is --steps 2000: base and control do not move,
-        # the RQ arm gains 0.06 nats and its RMSE moves 0.0015 ppm.
+        # expensive version is --steps 2000: base, control and base + Linear do
+        # not move; RQ gains 0.06 nats and its RMSE moves 0.0015 ppm, and
+        # RQ + Linear gains 0.08 nats and moves 0.02 ppm.
         tail = lml_best - max(hist[:-len(hist) // 4])
-        rows[medium] = dict(lml0=lml0, lml=lml_best, rmse=rmse, cover=cover,
-                            trend_l=trend_l, last_quarter=tail,
-                            theta=np.exp(model.kernel.theta),
-                            noise_var=model.noise_var)
+        rows[arm] = dict(lml0=lml0, lml=lml_best, rmse=rmse, cover=cover,
+                         bias=bias, mean_sd=sd,
+                         trend_l=trend_l, last_quarter=tail,
+                         theta=np.exp(model.kernel.theta),
+                         noise_var=model.noise_var)
         print(f"  {label:<26} {lml0:7.1f} ->{lml_best:8.1f}  {rmse:8.2f}  "
-              f"{cover:7.2f}  {trend_l:6.0f} yr  {tail:+9.2f}")
+              f"{cover:7.2f}  {trend_l:6.0f} yr  {tail:+9.2f}"
+              f"  {bias:+6.2f} / {sd:.2f}")
 
-    base, rq, rbf = rows[None], rows["rq"], rows["rbf"]
+    base, rq, rbf = rows["base"], rows["rq"], rows["rbf"]
     print(
         "\n  The negative result stands, weakened. ML-II on the shipped kernel still\n"
         "  extrapolates WORSE than the unoptimized init ({:.2f} vs {:.2f} ppm): it buys\n"
@@ -169,13 +192,22 @@ def main(steps=800):
         "  a {:.0f}% difference. What was missing was a medium-term component of ANY\n"
         "  shape, not a heavy tail. The evidence can tell them apart ({:+.1f} nats for\n"
         "  RQ) and the 11-year forecast cannot.\n"
-        "\n  And it barely moves the calibration: 95% coverage is {:.2f} for the best\n"
-        "  ML-II fit against {:.2f} for the hand-set init. ML-II maximizes evidence,\n"
+        "\n  And it barely moves the calibration: 95% coverage is {:.2f} for the RQ\n"
+        "  fit against {:.2f} for the hand-set init. ML-II maximizes evidence,\n"
         "  not forecast skill, and that is still the result."
         .format(base["rmse"], ref_rmse, base["trend_l"], horizon,
                 rq["trend_l"], ref_trend_l, base["rmse"] / rq["rmse"], rq["rmse"],
                 rbf["rmse"], rq["rmse"], 100 * abs(rbf["rmse"] - rq["rmse"]) / rq["rmse"],
                 rq["lml"] - rbf["lml"], rq["cover"], ref_cover)
+    )
+    bl, rl = rows["base_lin"], rows["rq_lin"]
+    print(
+        "\n  A linear trend term helps the base kernel ({:.2f} -> {:.2f} ppm) less than\n"
+        "  the medium-term term does. On top of RQ it leaves the forecast alone\n"
+        "  ({:.2f} -> {:.2f} ppm, bias {:+.2f} -> {:+.2f}) and widens the band\n"
+        "  (sd {:.2f} -> {:.2f}), which is where coverage {:.2f} -> {:.2f} comes from."
+        .format(base["rmse"], bl["rmse"], rq["rmse"], rl["rmse"], rq["bias"],
+                rl["bias"], rq["mean_sd"], rl["mean_sd"], rq["cover"], rl["cover"])
     )
 
     # The README reads the scale mixture off at a 20-year lag: how much of the
@@ -228,8 +260,9 @@ def main(steps=800):
         save_results("co2", dict(
             n_obs=len(t), t_min=float(t.min()), t_max=float(t.max()),
             n_train=int(train.sum()), horizon=float(horizon),
-            handset=dict(rmse=ref_rmse, cover=ref_cover, trend_l=ref_trend_l),
-            arms={"base": base, "rq": rq, "rbf": rbf},
+            handset=dict(rmse=ref_rmse, cover=ref_cover, trend_l=ref_trend_l,
+                         bias=ref_bias, mean_sd=ref_sd),
+            arms=rows, center=c,
             lag20_share={"rq": float(med_rq[0, 1] / med_rq[0, 0]),
                          "rbf": float(med_rbf[0, 1] / med_rbf[0, 0])},
             full_fit=dict(theta=learned, noise_var=model_all.noise_var,

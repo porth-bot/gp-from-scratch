@@ -629,6 +629,68 @@ class Gibbs(Kernel):
         )
 
 
+class Linear(Kernel):
+    """Bayesian linear regression as a kernel: k(x, x') = s2 (x - c) . (x' - c).
+
+    Put a Gaussian prior on a slope, f(x) = w . (x - c) with w ~ N(0, s2 I),
+    and Cov(f(x), f(x')) is exactly the expression above. So ``s2`` is the
+    prior variance of the *slope*, in (output units / input unit)^2, and
+    ``c`` is the point the line is pinned to zero at (R&W 2006, Sec. 4.2.2).
+
+    Non-stationary, and in the way that matters for extrapolation: the prior
+    variance s2 ||x - c||^2 grows without bound, where every stationary kernel
+    here has k(x, x) = s2 everywhere. A stationary trend far from the data
+    forgets it and returns to the prior mean; a line does not, because one
+    slope is shared by every x. The price is that the Gram matrix has rank at
+    most d, so this is a term to add to a kernel, not one to use alone.
+
+    ``c`` is a constant of the model, not a hyperparameter: it has no log
+    (it can be negative or zero), and with a smooth trend in the same sum the
+    intercept it controls is already covered. Pass the center of the training
+    inputs; a ``c`` far outside the data makes slope and level nearly the
+    same direction.
+
+    theta = (log s2,):
+        dK/d(log s2) = K
+
+    Input space: dk/dx = s2 (x' - c) is one line, and it is deliberately not
+    supplied. The sparse bound's Z-gradient drops the term for mean(diag Kuu),
+    which is constant for a stationary kernel and is not for this one
+    (theory Sec. 9.6). Handing it a correct ``dK_dX1`` would produce a wrong
+    gradient there without any error, so this refuses, as Gibbs does.
+
+    >>> import numpy as np
+    >>> X = np.array([[0.0], [1.0], [3.0]])
+    >>> Linear(s2=4.0, c=2.0)(X, X)     # x - c is (-2, -1, 1)
+    array([[16.,  8., -8.],
+           [ 8.,  4., -4.],
+           [-8., -4.,  4.]])
+    """
+
+    names = ("s2",)
+
+    def __init__(self, s2: float = 1.0, c: object = 0.0, fixed: FixedArg = None):
+        self.c = np.asarray(c, dtype=float)
+        self._theta = np.log([s2])
+        self._fixed = self._mask(fixed)
+
+    def __call__(self, X1: np.ndarray, X2: np.ndarray) -> np.ndarray:
+        s2 = np.exp(self._theta[0])
+        A = np.atleast_2d(X1) - self.c
+        B = np.atleast_2d(X2) - self.c
+        return s2 * (A @ B.T)
+
+    def _grads_full(self, X1: np.ndarray, X2: np.ndarray) -> list[np.ndarray]:
+        return [self(X1, X2)]
+
+    def dK_dX1(self, X1: np.ndarray, X2: np.ndarray) -> np.ndarray:
+        raise NotImplementedError(
+            "Linear is non-stationary: k(z, z) depends on z, and the sparse "
+            "bound's Z-gradient omits the diagonal term that would need. "
+            "Sparse GPs with a learned Z therefore do not support this kernel."
+        )
+
+
 class Sum(Kernel):
     """k = k1 + k2; gradients concatenate (linearity).
 

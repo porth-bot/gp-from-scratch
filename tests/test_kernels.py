@@ -3,10 +3,12 @@
 import numpy as np
 import pytest
 
+from gp.gp import GPRegressor
 from gp.kernels import (
     ARD,
     RBF,
     Gibbs,
+    Linear,
     Matern,
     Periodic,
     Product,
@@ -47,12 +49,13 @@ ALL_KERNELS = [
     ARD(s2=1.4, lengthscales=[0.6]),
     Gibbs(s2=1.3, a=0.0, b=-0.4),
     Gibbs(s2=0.9, a=0.3, b=0.6),
+    Linear(s2=1.6, c=0.4),
     Sum(RBF(s2=1.0, l=0.5), Matern(nu=1.5, s2=0.5, l=2.0)),
     Product(RBF(s2=1.0, l=1.5), Periodic(s2=0.9, l=1.1, p=1.7)),
 ]
 IDS = ["rbf", "matern12", "matern32", "matern52", "periodic",
        "rq_alpha0.5", "rq_alpha5", "ard_1d", "gibbs_tilt_down", "gibbs_tilt_up",
-       "sum", "product"]
+       "linear", "sum", "product"]
 
 
 @pytest.mark.parametrize("kernel", ALL_KERNELS, ids=IDS)
@@ -462,14 +465,54 @@ def test_stationary_input_derivative_is_antisymmetric_in_its_arguments():
 
 
 def test_non_differentiable_kernels_refuse_rather_than_approximate():
-    """Matern nu=0.5 has a genuine cusp at r=0 and Gibbs simply has not been
-    derived. Both must raise: returning a large finite number for the OU cusp
-    would hand an optimizer a silently wrong direction."""
+    """Matern nu=0.5 has a genuine cusp at r=0, Gibbs simply has not been
+    derived, and Linear's derivative is trivial but the sparse Z-gradient that
+    would consume it assumes k(z, z) is constant. All three must raise: a large
+    finite number for the OU cusp, or a correct derivative fed to a gradient
+    missing its diagonal term, is a silently wrong direction."""
     X1 = RNG.uniform(-2, 2, size=(4, 1))
     X2 = RNG.uniform(-2, 2, size=(3, 1))
-    for kernel in (Matern(nu=0.5, s2=1.0, l=1.0), Gibbs(s2=1.0, a=0.0, b=0.3)):
+    for kernel in (Matern(nu=0.5, s2=1.0, l=1.0), Gibbs(s2=1.0, a=0.0, b=0.3),
+                   Linear(s2=1.0)):
         with pytest.raises(NotImplementedError):
             kernel.dK_dX1(X1, X2)
     # and the refusal propagates through composition rather than being swallowed
     with pytest.raises(NotImplementedError):
         Sum(RBF(), Matern(nu=0.5)).dK_dX1(X1, X2)
+
+
+# ---------------------------------------------------------------------------
+# Linear: the one kernel here whose forecast does not return to the prior mean
+# ---------------------------------------------------------------------------
+
+def test_linear_kernel_posterior_is_bayesian_linear_regression():
+    """Weight space and function space agree: the GP posterior under
+    k = s2 (x - c).(x' - c) is ridge regression on x - c with a N(0, s2 I)
+    slope, mean and variance both, including well outside the data."""
+    X = RNG.uniform(-1, 1, size=(12, 2))
+    y = X @ np.array([1.5, -0.7]) + 0.1 * RNG.standard_normal(12)
+    s2, noise, c = 2.3, 0.04, np.array([0.3, -0.2])
+    Xs = RNG.uniform(-9, 9, size=(8, 2))
+
+    gp = GPRegressor(Linear(s2=s2, c=c), noise_var=noise)
+    gp.JITTER = 0.0                  # the closed form below has none
+    mean, var = gp.fit(X, y).predict(Xs)
+
+    Phi, Phis = X - c, Xs - c
+    S = np.linalg.inv(Phi.T @ Phi / noise + np.eye(2) / s2)
+    np.testing.assert_allclose(mean, Phis @ S @ Phi.T @ y / noise, rtol=1e-8)
+    np.testing.assert_allclose(var, np.einsum("ij,jk,ik->i", Phis, S, Phis),
+                               rtol=1e-8)
+
+
+def test_linear_term_keeps_a_trend_that_a_stationary_kernel_forgets():
+    """The reason the kernel exists. Far past the data an RBF returns to the
+    prior mean of zero; adding Linear to it continues the line."""
+    X = np.linspace(-1, 1, 30)[:, None]
+    y = 2.0 * X[:, 0]
+    far = np.array([[10.0]])
+    rbf, _ = GPRegressor(RBF(s2=1.0, l=1.0), noise_var=1e-4).fit(X, y).predict(far)
+    both, _ = GPRegressor(RBF(s2=1.0, l=1.0) + Linear(s2=1e4),
+                          noise_var=1e-4).fit(X, y).predict(far)
+    assert abs(rbf[0]) < 1e-6
+    np.testing.assert_allclose(both[0], 20.0, rtol=1e-2)

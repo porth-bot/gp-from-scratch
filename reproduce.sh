@@ -8,7 +8,8 @@
 #
 # That number is measured, not estimated: 1537 s from a fresh clone on the
 # pinned environment. Four steps are most of it -- 16 (sparse2d, 684 s), 3
-# (CO2, four ML-II fits, 322 s), 13 (FITC, 40 fits, 171 s), 17 (Laplace, 83 s)
+# (CO2, 322 s with four ML-II fits; it now runs six), 13 (FITC, 40 fits,
+# 171 s), 17 (Laplace, 83 s)
 # -- against 229 s for the other thirteen experiments and 48 s for the tests
 # and mypy. The README quotes ~28 min from a different run; Sec. 14 is the
 # section about why two runs of the same work disagree by that much, so take

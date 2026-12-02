@@ -256,6 +256,8 @@ CO2_ROWS = (
     ("ML-II, trend + season + short", "base"),
     ("ML-II, + RationalQuadratic", "rq"),
     ("ML-II, + RBF", "rbf"),
+    ("ML-II, + Linear", "base_lin"),
+    ("ML-II, + RQ + Linear", "rq_lin"),
 )
 
 
@@ -298,10 +300,10 @@ def test_section_2_the_data_and_the_split():
 
 
 def test_section_2_the_runs_are_converged_at_800_steps():
-    """"the last quarter of the run is worth +0.03 nats or less in every arm".
+    """"the last quarter of the run is worth +0.04 nats or less in every arm".
 
     It read +0.02 until this file existed; the RQ arm's last quarter is
-    +0.027, which the script itself prints as +0.03.
+    +0.027. The RQ + Linear arm, added later, is the slowest at +0.036.
     """
     arms = log("co2")["arms"]
     claim = quoted(section("2."), r"worth \$\+([\d.]+)\$\s+nats or less")
@@ -343,6 +345,52 @@ def test_section_2_ratios_and_gaps_in_the_prose():
                      quoted(lim, r"hold-out RMSE falls ([\d.]+)×"), "Limitations RMSE ratio")
     assert_rounds_to(100 * rq["cover"], quoted(lim, r"still covers (\d+)% of"),
                      "Limitations coverage")
+
+
+def test_section_2_the_linear_trend_arms():
+    c = log("co2")
+    a, ref, body = c["arms"], c["handset"], section("2.")
+    base, rq, bl, rl = a["base"], a["rq"], a["base_lin"], a["rq_lin"]
+    assert_rounds_to(bl["lml"] - base["lml"],
+                     quoted(body, r"raises the evidence by ([\d.]+) nats"),
+                     "Sec. 2 evidence gain, base + Linear")
+    assert_rounds_to(100 * (1 - bl["rmse"] / base["rmse"]),
+                     quoted(body, r"cuts the RMSE by (\d+)%"),
+                     "Sec. 2 RMSE cut, base + Linear")
+    assert_rounds_to(bl["cover"], quoted(body, r"coverage stays at\s+([\d.]+\d)\."),
+                     "Sec. 2 coverage, base + Linear")
+    assert_rounds_to(bl["trend_l"], quoted(body, r"\*shorter\* still, (\d+) yr"),
+                     "Sec. 2 trend l, base + Linear")
+    gain = rl["lml"] - rq["lml"]
+    assert_rounds_to(gain, quoted(body, r"The evidence moves ([\d.]+) nats"),
+                     "Sec. 2 evidence gain, RQ + Linear")
+    assert_rounds_to(gain, quoted(body, r"within ([\d.]+) nats\s+of the best"),
+                     "Sec. 2 RQ's distance from the best evidence")
+    assert_rounds_to(rl["rmse"], quoted(body, r"RMSE is ([\d.]+) against 3\.19"),
+                     "Sec. 2 RMSE, RQ + Linear")
+    assert_rounds_to(rl["cover"], quoted(body, r"from 0\.32 to ([\d.]+\d)\. The mean"),
+                     "Sec. 2 coverage, RQ + Linear")
+    # "All of these models forecast too low, the two RQ fits by the same 2.8,
+    # which is most of their RMSE."
+    low = quoted(body, r"by the same ([\d.]+) ppm")
+    for arm in (rq, rl):
+        assert_rounds_to(arm["bias"], low, "Sec. 2 mean signed error")
+        assert arm["bias"] ** 2 > 0.75 * arm["rmse"] ** 2
+    assert min(x["bias"] for x in [*a.values(), ref]) > 0
+    sds = re.findall(r"goes from ([\d.]+) to ([\d.]+) ppm", body)
+    assert len(sds) == 1
+    assert_rounds_to(rq["mean_sd"], sds[0][0], "Sec. 2 predictive sd, RQ")
+    assert_rounds_to(rl["mean_sd"], sds[0][1], "Sec. 2 predictive sd, RQ + Linear")
+    assert_rounds_to(ref["bias"], quoted(body, r"is low by ([\d.]+) ppm"),
+                     "Sec. 2 hand-set mean signed error")
+    assert_rounds_to(ref["mean_sd"], quoted(body, r"because its sd is ([\d.]+\d)\."),
+                     "Sec. 2 hand-set predictive sd")
+    # What the closing paragraph says about the model behind the hero figure.
+    assert rl["lml"] == max(x["lml"] for x in a.values())
+    assert rq["rmse"] == min(x["rmse"] for x in a.values())
+    lim = README.split("## Limitations")[1].split("\n## ")[0]
+    assert_rounds_to(100 * rl["cover"], quoted(lim, r"lifts that coverage to (\d+)%"),
+                     "Limitations coverage with a linear term")
 
 
 def test_section_2_the_fitted_scale_mixture_at_a_20_year_lag():
