@@ -37,15 +37,23 @@ fitted here rather than one:
     rbf    trend + seasonal + RBF + short               (the control)
     base_lin, rq_lin    base and rq with a Linear term  (a trend that cannot
                                                          mean-revert)
+    base_quad, rq_quad  the same with a quadratic term  (a trend that can
+                                                         also accelerate)
 
 The control is the point. If the fix is RationalQuadratic's heavy tail -- a
 scale mixture carrying several lengthscales at once -- then an ordinary RBF in
 the same slot, with the same init, should not reproduce it. Measured below.
 
 The linear arms test the diagnosis from the other side: if mean reversion is
-what undershoots, a term with no mean to revert to should fix it.
+what undershoots, a term with no mean to revert to should fix it. They did
+not remove the low bias, and a constant slope cannot follow a rise that is
+speeding up, so the quadratic arms add the one term that can: a Gaussian
+prior on a curvature, built as the product of two Linear kernels. Those two
+arms run 2.5x the steps of the others (2000 for the shipped 800): at 800 the
+three-term one is still climbing, and stopped there it reports a coverage
+that does not survive convergence.
 
-Run:  python experiments/co2.py    (~6 min: six ML-II fits on n~700)
+Run:  python experiments/co2.py    (~10 min: eight ML-II fits on n~700)
 """
 
 import os
@@ -71,7 +79,7 @@ def load_co2():
     return t[keep], ppm[keep]
 
 
-def make_kernel(medium=None, center=None):
+def make_kernel(medium=None, center=None, quadratic=False):
     """The CO2 composite, optionally with a medium-term term in the third slot.
 
     ``medium`` is None (the original three-term kernel, 8 free params),
@@ -83,6 +91,13 @@ def make_kernel(medium=None, center=None):
     ``center`` adds a Linear term pinned to zero there (one more free
     parameter). Its init is a prior slope sd of 1 ppm/yr, the order of the
     observed rise. It goes last so the other terms keep their slots in theta.
+
+    ``quadratic`` adds a curvature term after the line, and needs ``center``.
+    Linear * Linear is s2 (x - c)^2 (x' - c)^2, the kernel of f = a (x - c)^2
+    with a ~ N(0, s2). The second factor's s2 is frozen at 1 so the product
+    has one free scale, not two that only enter as their product. The init is
+    a prior sd of 0.02 ppm/yr^2 on a, the order of the observed acceleration
+    (the rise went from under 1 to over 2 ppm/yr across the training years).
     """
     trend = RBF(s2=50.0**2, l=40.0)
     # Period frozen at 1.0 yr (known physics + gradient stability); see module docstring.
@@ -96,13 +111,20 @@ def make_kernel(medium=None, center=None):
         k = trend + seasonal + RBF(s2=0.66, l=1.2) + short
     else:
         raise ValueError(f"medium must be None, 'rq' or 'rbf'; got {medium!r}")
-    return k if center is None else k + Linear(s2=1.0, c=center)
+    if center is None:
+        if quadratic:
+            raise ValueError("quadratic needs a center")
+        return k
+    k = k + Linear(s2=1.0, c=center)
+    if quadratic:
+        k = k + Linear(s2=0.02**2, c=center) * Linear(s2=1.0, c=center, fixed=["s2"])
+    return k
 
 
-def fit(t, y, steps=800, lr=0.01, medium=None, center=None):
+def fit(t, y, steps=800, lr=0.01, medium=None, center=None, quadratic=False):
     X = t[:, None]
     y_mean = y.mean()
-    model = GPRegressor(make_kernel(medium, center), noise_var=0.05)
+    model = GPRegressor(make_kernel(medium, center, quadratic), noise_var=0.05)
     best, hist = adam_maximize(
         lambda p: model.lml_and_grad(X, y - y_mean, p),
         model.params, lr=lr, steps=steps,
@@ -150,14 +172,22 @@ def main(steps=800):
     # Centered on the training inputs, so the slope and the level are separate.
     c = float(Xtr.mean())
     rows = {}
-    for arm, medium, center, label in (
-            ("base", None, None, "ML-II, base"),
-            ("rq", "rq", None, "ML-II, + RationalQuad"),
-            ("rbf", "rbf", None, "ML-II, + RBF (control)"),
-            ("base_lin", None, c, "ML-II, + Linear"),
-            ("rq_lin", "rq", c, "ML-II, + RQ + Linear")):
-        model, ym, hist = fit(Xtr[:, 0], ytr, steps=steps, medium=medium,
-                              center=center)
+    for arm, medium, center, quad, label in (
+            ("base", None, None, False, "ML-II, base"),
+            ("rq", "rq", None, False, "ML-II, + RationalQuad"),
+            ("rbf", "rbf", None, False, "ML-II, + RBF (control)"),
+            ("base_lin", None, c, False, "ML-II, + Linear"),
+            ("rq_lin", "rq", c, False, "ML-II, + RQ + Linear"),
+            ("base_quad", None, c, True, "ML-II, + Lin + Quad"),
+            ("rq_quad", "rq", c, True, "ML-II, + RQ + Lin + Quad")):
+        # The quadratic arms get 2.5x the steps. At 800 the three-term one is
+        # 2.7 nats short of its optimum and reads 1.72 ppm with 0.96 coverage;
+        # converged it is 1.94 and 0.78, and identical from step 2000 to 6000.
+        # RQ + quadratic over the same stretch (--steps 2400): +0.02 nats,
+        # RMSE 1.88 either way, coverage 0.84 -> 0.85.
+        arm_steps = steps * 5 // 2 if quad else steps
+        model, ym, hist = fit(Xtr[:, 0], ytr, steps=arm_steps, medium=medium,
+                              center=center, quadratic=quad)
         lml0, lml_best = hist[0], max(hist)
         # ML-II must improve the evidence it is optimizing, in every arm.
         assert lml_best > lml0, f"{label}: ML-II must improve the marginal likelihood"
@@ -171,7 +201,7 @@ def main(steps=800):
         tail = lml_best - max(hist[:-len(hist) // 4])
         rows[arm] = dict(lml0=lml0, lml=lml_best, rmse=rmse, cover=cover,
                          bias=bias, mean_sd=sd,
-                         trend_l=trend_l, last_quarter=tail,
+                         trend_l=trend_l, last_quarter=tail, steps=arm_steps,
                          theta=np.exp(model.kernel.theta),
                          noise_var=model.noise_var)
         print(f"  {label:<26} {lml0:7.1f} ->{lml_best:8.1f}  {rmse:8.2f}  "
@@ -208,6 +238,15 @@ def main(steps=800):
         "  (sd {:.2f} -> {:.2f}), which is where coverage {:.2f} -> {:.2f} comes from."
         .format(base["rmse"], bl["rmse"], rq["rmse"], rl["rmse"], rq["bias"],
                 rl["bias"], rq["mean_sd"], rl["mean_sd"], rq["cover"], rl["cover"])
+    )
+    bq, rqq = rows["base_quad"], rows["rq_quad"]
+    print(
+        "\n  A curvature term moves the forecast itself. Both quadratic arms beat\n"
+        "  the hand-set kernel's {:.2f} ppm ({:.2f} without the medium-term term,\n"
+        "  {:.2f} with it), the bias falls to {:+.2f} / {:+.2f}, and coverage is\n"
+        "  {:.2f} / {:.2f}: closer to nominal than any other ML-II fit, still under it."
+        .format(ref_rmse, bq["rmse"], rqq["rmse"], bq["bias"], rqq["bias"],
+                bq["cover"], rqq["cover"])
     )
 
     # The README reads the scale mixture off at a 20-year lag: how much of the

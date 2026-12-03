@@ -8,7 +8,7 @@
 #
 # That number is measured, not estimated: 1537 s from a fresh clone on the
 # pinned environment. Four steps are most of it -- 16 (sparse2d, 684 s), 3
-# (CO2, 322 s with four ML-II fits; it now runs six), 13 (FITC, 40 fits,
+# (CO2, 322 s with four ML-II fits; it now runs eight), 13 (FITC, 40 fits,
 # 171 s), 17 (Laplace, 83 s)
 # -- against 229 s for the other thirteen experiments and 48 s for the tests
 # and mypy. The README quotes ~28 min from a different run; Sec. 14 is the
@@ -80,7 +80,7 @@ step "static type check (mypy, gp/)"      -m mypy
 
 step "1. kernel prior gallery"                          experiments/prior_samples.py
 step "2. exact-GP validation (calibration, recovery)"   experiments/validate.py
-step "3. Mauna Loa CO2 (ML-II x4: base, +RQ, control)"  experiments/co2.py
+step "3. Mauna Loa CO2 (ML-II x8, see co2.py)"          experiments/co2.py
 step "4. NNGP / NTK correspondence"                     experiments/ntk_experiments.py
 step "5. parity + speed vs scikit-learn"                experiments/sklearn_parity.py
 step "6. two-stage heteroscedastic noise"               experiments/heteroscedastic.py

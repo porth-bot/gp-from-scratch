@@ -258,6 +258,8 @@ CO2_ROWS = (
     ("ML-II, + RBF", "rbf"),
     ("ML-II, + Linear", "base_lin"),
     ("ML-II, + RQ + Linear", "rq_lin"),
+    ("ML-II, + Quadratic trend", "base_quad"),
+    ("ML-II, + RQ + Quadratic trend", "rq_quad"),
 )
 
 
@@ -364,8 +366,6 @@ def test_section_2_the_linear_trend_arms():
     gain = rl["lml"] - rq["lml"]
     assert_rounds_to(gain, quoted(body, r"The evidence moves ([\d.]+) nats"),
                      "Sec. 2 evidence gain, RQ + Linear")
-    assert_rounds_to(gain, quoted(body, r"within ([\d.]+) nats\s+of the best"),
-                     "Sec. 2 RQ's distance from the best evidence")
     assert_rounds_to(rl["rmse"], quoted(body, r"RMSE is ([\d.]+) against 3\.19"),
                      "Sec. 2 RMSE, RQ + Linear")
     assert_rounds_to(rl["cover"], quoted(body, r"from 0\.32 to ([\d.]+\d)\. The mean"),
@@ -385,12 +385,74 @@ def test_section_2_the_linear_trend_arms():
                      "Sec. 2 hand-set mean signed error")
     assert_rounds_to(ref["mean_sd"], quoted(body, r"because its sd is ([\d.]+\d)\."),
                      "Sec. 2 hand-set predictive sd")
-    # What the closing paragraph says about the model behind the hero figure.
-    assert rl["lml"] == max(x["lml"] for x in a.values())
-    assert rq["rmse"] == min(x["rmse"] for x in a.values())
     lim = README.split("## Limitations")[1].split("\n## ")[0]
     assert_rounds_to(100 * rl["cover"], quoted(lim, r"lifts that coverage to (\d+)%"),
                      "Limitations coverage with a linear term")
+
+
+def test_section_2_the_quadratic_trend_arms():
+    c = log("co2")
+    a, ref, body = c["arms"], c["handset"], section("2.")
+    rq, rl, bq, rqq = a["rq"], a["rq_lin"], a["base_quad"], a["rq_quad"]
+    others = [v for k, v in a.items() if not k.endswith("_quad")]
+    # "about 0.8 ppm/yr in the 1960s, about 2.0 in the decade before the
+    # split": least-squares slopes of the committed series, not of any fit.
+    raw = np.loadtxt(ROOT / "data" / "co2_mm_mlo.txt", comments="#")
+    t, ppm = raw[raw[:, 3] > 0, 2], raw[raw[:, 3] > 0, 3]
+    early, late = quoted(body, r"about ([\d.]+) ppm/yr in\s+the 1960s, "
+                               r"about ([\d.]+) in the decade before")
+    for (lo, hi), printed in (((1960, 1970), early), ((2005, 2015), late)):
+        m = (t >= lo) & (t < hi)
+        assert_rounds_to(np.polyfit(t[m], ppm[m], 1)[0], printed,
+                         f"Sec. 2 rise rate {lo}-{hi}")
+    # "ML-II beats the hand-set kernel on the hold-out for the first time".
+    three, four, hand = quoted(
+        body, r"([\d.]+) ppm on the three-term kernel and ([\d.]+) ppm on the\s+"
+              r"RationalQuadratic composite, against ([\d.]+)\.")
+    assert_rounds_to(bq["rmse"], three, "Sec. 2 RMSE, quadratic trend")
+    assert_rounds_to(rqq["rmse"], four, "Sec. 2 RMSE, RQ + quadratic trend")
+    assert_rounds_to(ref["rmse"], hand, "Sec. 2 hand-set RMSE in prose")
+    assert max(bq["rmse"], rqq["rmse"]) < ref["rmse"] < min(x["rmse"] for x in others)
+    # "The evidence agrees ... 3.7 nats above the previous best."
+    assert rqq["lml"] == max(x["lml"] for x in a.values())
+    assert rl["lml"] == max(x["lml"] for x in others)
+    assert_rounds_to(rqq["lml"] - rl["lml"],
+                     quoted(body, r"([\d.]+) nats above the previous best"),
+                     "Sec. 2 evidence gain, RQ + quadratic trend")
+    before, after = quoted(body, r"falls from ([\d.]+) to ([\d.]+) ppm, and coverage")
+    assert_rounds_to(rq["bias"], before, "Sec. 2 mean signed error, RQ")
+    assert_rounds_to(rqq["bias"], after, "Sec. 2 mean signed error, RQ + quadratic")
+    cov = quoted(body, r"coverage rises to ([\d.]+)\s+and ([\d.]+)\.")
+    assert_rounds_to(bq["cover"], cov[0], "Sec. 2 coverage, quadratic trend")
+    assert_rounds_to(rqq["cover"], cov[1], "Sec. 2 coverage, RQ + quadratic trend")
+    assert_rounds_to(100 * (bq["rmse"] / rqq["rmse"] - 1),
+                     quoted(body, r"is now worth (\d+)%"),
+                     "Sec. 2 what the medium-term term is worth with a quadratic")
+    assert_rounds_to(bq["trend_l"], quoted(body, r"shrinks to a (\d+) yr lengthscale"),
+                     "Sec. 2 trend l, quadratic trend")
+    # "Both quadratic fits still run 1.7 ppm low, which is most of their RMSE,
+    # and neither reaches the nominal 0.95 that the hand-set kernel does."
+    low = quoted(body, r"still run ([\d.]+) ppm low")
+    for arm in (bq, rqq):
+        assert_rounds_to(arm["bias"], low, "Sec. 2 mean signed error, quadratic arms")
+        assert arm["bias"] ** 2 > 0.75 * arm["rmse"] ** 2
+        assert arm["cover"] < 0.95 < ref["cover"]
+        # The convergence paragraph: these two arms ship at 2000 steps.
+        assert arm["steps"] == 2000
+    assert all(x["steps"] == 800 for x in others)
+    assert "quadratic-trend arms run 2000 steps" in body
+    # The paragraph about the model behind the hero figure.
+    nats, ppm_gap = quoted(body, r"ahead by ([\d.]+) nats and ([\d.]+) ppm")
+    assert_rounds_to(rqq["lml"] - rq["lml"], nats, "Sec. 2 hero model's evidence deficit")
+    assert_rounds_to(rq["rmse"] - rqq["rmse"], ppm_gap, "Sec. 2 hero model's RMSE deficit")
+    assert c["full_fit"]["n_free"] == 12          # the hero fit has no polynomial term
+    lim = README.split("## Limitations")[1].split("\n## ")[0]
+    lim_rmse, lim_hand, lim_cov = quoted(
+        lim, r"moves the forecast: ([\d.]+)\s+ppm against the hand-set ([\d.]+), "
+             r"with (\d+)% coverage")
+    assert_rounds_to(rqq["rmse"], lim_rmse, "Limitations RMSE, RQ + quadratic")
+    assert_rounds_to(ref["rmse"], lim_hand, "Limitations hand-set RMSE")
+    assert_rounds_to(100 * rqq["cover"], lim_cov, "Limitations coverage, RQ + quadratic")
 
 
 def test_section_2_the_fitted_scale_mixture_at_a_20_year_lag():

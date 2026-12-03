@@ -133,25 +133,34 @@ $\sim\!10^3$ at init, which destabilized Adam and made an earlier free-period
 run diverge and fall back to its initialization. With the period pinned, the
 remaining hyperparameters optimize smoothly at `lr=0.01` over 800 steps. The
 last quarter of the run is worth $+0.04$ nats or less in every arm below. Three
-of the five ML-II arms are converged there: at 2000 steps their hold-out RMSE
-moves by under 0.0001 ppm. The two RationalQuadratic arms are still creeping.
+of the five ML-II arms run at 800 steps are converged there: at 2000 steps
+their hold-out RMSE moves by under 0.0001 ppm. The two RationalQuadratic arms are still creeping.
 Without the linear term, 2000 steps buy another 0.06 nats, move the RMSE by
 0.0015 ppm (3.19 either way), shorten the trend from 107 to 105 yr and lift
 coverage from 0.32 to 0.35. With it they buy 0.08 nats, move the RMSE from 3.21
 to 3.23 ppm and the trend from 69 to 66 yr, and lift coverage from 0.47 to 0.49.
 No conclusion below changes.
 
+The two quadratic-trend arms run 2000 steps, because 800 is not enough for
+them and the difference is not cosmetic. Stopped at 800, the three-term one is
+2.7 nats short of its optimum and reads 1.72 ppm with 0.96 coverage. Converged
+it reads 1.94 ppm and 0.78, and nothing moves between step 2000 and step 6000.
+Over the same stretch the RationalQuadratic one gains 0.02 nats, its RMSE is
+1.88 ppm either way, and its coverage goes from 0.84 to 0.85.
+
 **Honest out-of-sample evaluation.** Fit on data before 2015, forecast the
 held-out 2015–2026 months (11.4 years the model never sees):
 
 | model | LML: init → best | held-out RMSE | 95% coverage | trend $\ell$ |
 |---|---|---|---|---|
-| hand-set init (no optimization) | - | **2.46 ppm** | **0.97** | 40 yr |
+| hand-set init (no optimization) | - | 2.46 ppm | **0.97** | 40 yr |
 | ML-II, trend + season + short | −177.2 → −170.9 | 8.05 ppm | 0.09 | 21 yr |
 | ML-II, + RationalQuadratic | −184.8 → −154.7 | 3.19 ppm | 0.32 | 107 yr |
 | ML-II, + RBF *(control)* | −184.7 → −161.3 | 3.22 ppm | 0.36 | 109 yr |
 | ML-II, + Linear | −176.5 → −165.5 | 5.88 ppm | 0.09 | 15 yr |
-| ML-II, + RQ + Linear | −184.1 → **−154.4** | 3.21 ppm | 0.47 | 69 yr |
+| ML-II, + RQ + Linear | −184.1 → −154.4 | 3.21 ppm | 0.47 | 69 yr |
+| ML-II, + Quadratic trend | −175.4 → −157.3 | 1.94 ppm | 0.78 | 3 yr |
+| ML-II, + RQ + Quadratic trend | −183.7 → **−150.7** | **1.88 ppm** | 0.84 | 83 yr |
 
 The result worth reporting is still the one that *isn't* clean: **ML-II raises
 the in-sample evidence and extrapolates worse.** On the three-term kernel it
@@ -207,9 +216,36 @@ hand-set kernel is low by 2.2 ppm too, and covers 97% because its sd is 1.63.
 So the remaining error is a displaced level that neither a medium-term term nor
 a constant slope removes.
 
-The 2040 forecast at the top of this README uses the RationalQuadratic
-composite without the linear term: within 0.3 nats of the best evidence here,
-and the lowest RMSE of the ML-II fits.
+**A trend that can accelerate is what moves the forecast.** A constant slope
+cannot follow a rise that is speeding up, and this one is: about 0.8 ppm/yr in
+the 1960s, about 2.0 in the decade before the split. The "quadratic trend" rows
+add a curvature term beside the line. It needs no new kernel: the product of
+two `Linear` kernels is $s^2 (x-c)^2 (x'-c)^2$, a Gaussian prior on the
+coefficient of a parabola, with the second factor's scale frozen so the product
+has one free parameter.
+
+With it, ML-II beats the hand-set kernel on the hold-out for the first time
+in this section: 1.94 ppm on the three-term kernel and 1.88 ppm on the
+RationalQuadratic composite, against 2.46. The evidence agrees with the
+forecast this time, 3.7 nats above the previous best. The mean signed error of
+the RationalQuadratic fit falls from 2.8 to 1.7 ppm, and coverage rises to 0.78
+and 0.84. The medium-term term, worth a factor of 2.5 earlier, is now worth 3%:
+once a line and a parabola carry the long-run rise, the three-term kernel's
+"trend" RBF shrinks to a 3 yr lengthscale and does the medium-term job itself.
+
+So the headline needs a narrower reading. ML-II extrapolated worse than the
+hand-set kernel in every arm whose trend could not accelerate, and better in
+both arms where it could: the failure was in the kernel family. What is left is
+calibration. Both quadratic fits still run 1.7 ppm low, which is most of their
+RMSE, and neither reaches the nominal 0.95 that the hand-set kernel does. Two
+caveats on the comparison itself. The curvature term was added after seeing the
+other arms run low on this hold-out, so it is not a blind test, and it is one
+11-year window. Its init was set from the training years and not tuned.
+
+The 2040 forecast at the top of this README still uses the RationalQuadratic
+composite with no polynomial terms. That is no longer the best model in the
+table: the quadratic composite is ahead by 4.0 nats and 1.3 ppm, and the figure
+has not been redrawn with it.
 
 #### Building that kernel, step by step
 
@@ -1231,12 +1267,12 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 515 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 519 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
 python validate.py              # ~3 s
-python co2.py                   # ~6 min (six ML-II fits; --steps 2000 for the convergence check)
+python co2.py                   # ~10 min (eight ML-II fits; --steps 2000 for the convergence check)
 python ntk_experiments.py       # ~5 s
 python sklearn_parity.py        # ~1 s  (parity + speed vs scikit-learn)
 python heteroscedastic.py       # ~1 s  (two-stage input-dependent noise)
@@ -1332,17 +1368,18 @@ monthly record), is committed, so there is nothing to download.
   ML-II has to be run on an exact GP (or a subset) first and the map built at
   those values; §8.6 of the theory doc sketches the reparameterization that
   would make the map differentiable in $\ell$.
-- **ML-II still extrapolates the CO₂ series worse than the hand-set kernel**,
-  and the standard remedy fixes the forecast's level but not its error bars.
+- **ML-II extrapolates the CO₂ series worse than the hand-set kernel unless the
+  trend can accelerate, and its error bars are short even then.**
   A medium-term term takes the mean-reversion pressure off the trend and the
   hold-out RMSE falls 2.5×, but
   the fit still covers 32% of held-out points in a nominal 95% band (§2).
-  This bullet used to blame the stationary trend and name a linear kernel as
-  the alternative. Measured (§2), a linear term lifts that coverage to 47% by
-  widening the band and leaves the RMSE where it was, so the non-stationary
-  trend was not the missing piece, at least not as a constant slope. What is
-  still untried is a mean function or kernel that can accelerate, and selecting
-  on predictive score rather than evidence.
+  A linear term lifts that coverage to 47% by widening the band and leaves the
+  RMSE where it was. A curvature term on top is what moves the forecast: 1.88
+  ppm against the hand-set 2.46, with 84% coverage, still under nominal. That
+  term was added after seeing the other fits run low on the same hold-out, so
+  it is not a blind test, and the hold-out is one 11-year window. The headline
+  figure still uses the kernel without it. Still untried: selecting on
+  predictive score rather than evidence, and a second hold-out window.
 - **Non-Gaussian likelihoods reach as far as Laplace and no further.** §16 adds
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it

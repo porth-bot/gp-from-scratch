@@ -516,3 +516,34 @@ def test_linear_term_keeps_a_trend_that_a_stationary_kernel_forgets():
                           noise_var=1e-4).fit(X, y).predict(far)
     assert abs(rbf[0]) < 1e-6
     np.testing.assert_allclose(both[0], 20.0, rtol=1e-2)
+
+
+def test_product_of_two_linears_is_a_prior_on_curvature():
+    """What the CO2 quadratic arms rely on. Linear * Linear is
+    q (x - c)^2 (x' - c)^2, so with a Linear beside it the GP posterior is
+    Bayesian regression on the features (x - c, (x - c)^2), slope ~ N(0, s2)
+    and curvature ~ N(0, q). Freezing the second factor leaves one free scale
+    for the product, and that scale's gradient is the product itself."""
+    c, s2, q, noise = 0.3, 2.3, 0.7, 0.04
+    quad = Linear(s2=q, c=c) * Linear(s2=1.0, c=c, fixed=["s2"])
+    assert quad.n_params == 1
+    X = RNG.uniform(-1, 1, size=(12, 1))
+    np.testing.assert_allclose(
+        quad(X, X), q * np.outer((X[:, 0] - c) ** 2, (X[:, 0] - c) ** 2))
+    (g,) = quad.grads(X, X)
+    np.testing.assert_allclose(g, quad(X, X))
+
+    y = 1.5 * X[:, 0] - 0.7 * X[:, 0] ** 2 + 0.1 * RNG.standard_normal(12)
+    Xs = RNG.uniform(-9, 9, size=(8, 1))
+    gp = GPRegressor(Linear(s2=s2, c=c) + quad, noise_var=noise)
+    gp.JITTER = 0.0                  # the closed form below has none
+    mean, var = gp.fit(X, y).predict(Xs)
+
+    def feats(Z):
+        return np.column_stack([Z[:, 0] - c, (Z[:, 0] - c) ** 2])
+
+    Phi, Phis = feats(X), feats(Xs)
+    S = np.linalg.inv(Phi.T @ Phi / noise + np.diag([1 / s2, 1 / q]))
+    np.testing.assert_allclose(mean, Phis @ S @ Phi.T @ y / noise, rtol=1e-7)
+    np.testing.assert_allclose(var, np.einsum("ij,jk,ik->i", Phis, S, Phis),
+                               rtol=1e-7)
