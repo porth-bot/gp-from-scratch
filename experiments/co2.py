@@ -53,7 +53,7 @@ arms run 2.5x the steps of the others (2000 for the shipped 800): at 800 the
 three-term one is still climbing, and stopped there it reports a coverage
 that does not survive convergence.
 
-Run:  python experiments/co2.py    (~10 min: eight ML-II fits on n~700)
+Run:  python experiments/co2.py    (~10 min: seven ML-II fits on n~700, two on n~820)
 """
 
 import os
@@ -274,24 +274,57 @@ def main(steps=800):
     )
 
     # ---- refit on all data, extrapolate to 2040 ----
-    # The RQ composite: better evidence AND better hold-out than the base one,
-    # so it is what the headline figure should be showing.
-    model_all, mean_all, _ = fit(t, y, steps=steps, medium="rq")
+    # The RQ + quadratic composite: the best evidence and the best hold-out in
+    # the table above, so it is what the headline figure shows. Same 2.5x
+    # steps as its hold-out arm, centered on the full record this time.
+    # Run to 5000 steps instead, the evidence gains 0.02 nats, the 2039 mean
+    # moves 0.03 ppm and the half-width goes 3.22 -> 3.29: the RQ term's
+    # (s2, l, alpha) keep drifting along a flat direction.
+    c_all = float(t.mean())
+    model_all, mean_all, hist_all = fit(t, y, steps=steps * 5 // 2, medium="rq",
+                                        center=c_all, quadratic=True)
+    # The composite the figure used to show, kept as the comparison: what the
+    # curvature term does to the forecast is the thing a reader should see.
+    model_rq, mean_rq, _ = fit(t, y, steps=steps, medium="rq")
     t_star = np.linspace(t.min(), 2040.0, 2000)
     mu_s, var_s = model_all.predict(t_star[:, None], include_noise=True)
     mu_s = mu_s + mean_all
     sd_s = np.sqrt(var_s)
+    mu_rq = model_rq.predict(t_star[:, None], include_noise=True)[0] + mean_rq
+
+    # The forecast as two numbers per model: the mean over the twelve months of
+    # 2039 (a whole year, so the season averages out) and the mean half-width
+    # of the 95% band over the same months.
+    months = 2039.0 + (np.arange(12) + 0.5) / 12
+
+    def year_2039(model, y_mean):
+        mu, var = model.predict(months[:, None], include_noise=True)
+        return dict(mean=float(np.mean(mu + y_mean)),
+                    half_width=float(np.mean(1.96 * np.sqrt(var))))
+
+    forecast = dict(rq_quad=year_2039(model_all, mean_all),
+                    rq=year_2039(model_rq, mean_rq),
+                    last_12_months=float(np.mean(y[-12:])))
+    print("2039 annual mean, 95% half-width (last 12 observed months: "
+          f"{forecast['last_12_months']:.1f} ppm):")
+    for key, label in (("rq_quad", "RQ + Lin + Quad (figure)"),
+                       ("rq", "RQ, no polynomial terms")):
+        f = forecast[key]
+        print(f"  {label:<26} {f['mean']:7.1f} +- {f['half_width']:.1f} ppm")
 
     # theta reports FREE params only -- the period is frozen and printed apart.
     names = (["trend s2", "trend l", "per s2", "per l", "decay s2", "decay l",
-              "med s2", "med l", "med alpha", "short s2", "short l"])
+              "med s2", "med l", "med alpha", "short s2", "short l",
+              "lin s2", "quad s2"])
     learned = np.exp(model_all.kernel.theta)
     assert len(names) == learned.size, (len(names), learned.size)
-    print("learned hyperparameters:")
+    tail_all = max(hist_all) - max(hist_all[:-len(hist_all) // 4])
+    print(f"learned hyperparameters (LML {max(hist_all):.1f}, "
+          f"last quarter {tail_all:+.2f}):")
     for n, v in zip(names, learned):
-        print(f"  {n:>9}: {v:10.4f}")
-    print(f"  {'per p':>9}: {1.0:10.4f}   (fixed at 1 yr)")
-    print(f"  {'noise s2':>9}: {model_all.noise_var:10.4f}")
+        print(f"  {n:>9}: {v:10.4g}")
+    print(f"  {'per p':>9}: {1.0:10.4g}   (fixed at 1 yr)")
+    print(f"  {'noise s2':>9}: {model_all.noise_var:10.4g}")
 
     # The README transcribes every number above from this file. --steps 2000
     # is a check, not the shipped run, so it does not overwrite the log.
@@ -305,7 +338,10 @@ def main(steps=800):
             lag20_share={"rq": float(med_rq[0, 1] / med_rq[0, 0]),
                          "rbf": float(med_rbf[0, 1] / med_rbf[0, 0])},
             full_fit=dict(theta=learned, noise_var=model_all.noise_var,
-                          n_free=int(learned.size) + 1),
+                          n_free=int(learned.size) + 1, center=c_all,
+                          lml=max(hist_all), last_quarter=tail_all,
+                          steps=steps * 5 // 2),
+            forecast_2039=forecast,
             walkthrough=walkthrough,
         ))
 
@@ -321,12 +357,14 @@ def main(steps=800):
     ax.axvline(t.max(), color="gray", ls=":", lw=1)
     ax.set_xlabel("year")
     ax.set_ylabel(r"CO$_2$ (ppm)")
-    ax.set_title("Mauna Loa CO$_2$: trend + season + medium-term + short-term",
-                 loc="left")
+    ax.set_title("Mauna Loa CO$_2$: trend + season + medium-term + short-term"
+                 " + line + curvature", loc="left", fontsize=9)
     ax.legend(loc="upper left", fontsize=7)
 
     ax = axes[1]
     zoom = t_star > 2022
+    ax.plot(t_star[zoom], mu_rq[zoom], lw=0.7, color="gray",
+            label="without line + curvature")
     ax.plot(t_star[zoom], mu_s[zoom], lw=1.0, color="C1")
     ax.fill_between(t_star[zoom], (mu_s - 1.96 * sd_s)[zoom],
                     (mu_s + 1.96 * sd_s)[zoom], color="C1", alpha=0.25, lw=0)
@@ -335,6 +373,7 @@ def main(steps=800):
     ax.axvline(t.max(), color="gray", ls=":", lw=1)
     ax.set_xlabel("year")
     ax.set_title("The forecast keeps the seasons", loc="left")
+    ax.legend(loc="upper left", fontsize=7)
     savefig(fig, "co2_forecast.png")
 
 

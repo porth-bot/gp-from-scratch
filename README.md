@@ -15,10 +15,11 @@ GP limit as width grows.
 
 *Mauna Loa CO₂, 819 monthly means (1958–2026), fit with a hand-composed
 kernel: RBF trend + (Periodic × RBF) drifting seasonality + RationalQuadratic
-medium-term + Matérn-3/2 short-term, whose twelve free hyperparameters are set
-by maximizing the evidence. The seasonal period is frozen at exactly 1 year
-(known physics; it also removes a gradient instability). The forecast to 2040
-keeps the seasons because the kernel says the correlation is exactly periodic.*
+medium-term + Matérn-3/2 short-term + a line and a curvature term, whose
+fourteen free hyperparameters are set by maximizing the evidence. The seasonal
+period is frozen at exactly 1 year (known physics; it also removes a gradient
+instability). The forecast to 2040 keeps the seasons because the kernel says
+the correlation is exactly periodic.*
 
 ## Problem
 
@@ -242,10 +243,19 @@ caveats on the comparison itself. The curvature term was added after seeing the
 other arms run low on this hold-out, so it is not a blind test, and it is one
 11-year window. Its init was set from the training years and not tuned.
 
-The 2040 forecast at the top of this README still uses the RationalQuadratic
-composite with no polynomial terms. That is no longer the best model in the
-table: the quadratic composite is ahead by 4.0 nats and 1.3 ppm, and the figure
-has not been redrawn with it.
+The forecast at the top of this README is that model, the RationalQuadratic
+composite with the line and the curvature term, refit on all 819 months. It
+used to be the composite with no polynomial terms, which the quadratic one
+beats by 4.0 nats and 1.3 ppm on the split above. The right-hand panel keeps
+the old mean as a gray line, and the two part ways within a decade: averaged
+over the twelve months of 2039 the new fit forecasts 465.3 ppm and the old one
+461.1, against 428.1 over the last twelve observed months. The 95% band changes
+more than the mean does, from ±8.0 ppm to ±3.2. (Run to 5000 steps instead of
+2000, the fit gains 0.02 nats, the mean moves 0.03 ppm and the band reads
+±3.3.) Read that band with the hold-out in mind: the same kernel covered 84%
+of held-out points there, not 95%, and ran 1.7 ppm low, so ±3.2 is more likely
+too narrow than too wide. A parabola is also a strong assumption thirteen years
+out, and nothing here tests it past 2026.
 
 #### Building that kernel, step by step
 
@@ -1272,7 +1282,7 @@ mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
 python validate.py              # ~3 s
-python co2.py                   # ~10 min (eight ML-II fits; --steps 2000 for the convergence check)
+python co2.py                   # ~10 min (nine ML-II fits; --steps 2000 for the convergence check)
 python ntk_experiments.py       # ~5 s
 python sklearn_parity.py        # ~1 s  (parity + speed vs scikit-learn)
 python heteroscedastic.py       # ~1 s  (two-stage input-dependent noise)
@@ -1378,8 +1388,9 @@ monthly record), is committed, so there is nothing to download.
   ppm against the hand-set 2.46, with 84% coverage, still under nominal. That
   term was added after seeing the other fits run low on the same hold-out, so
   it is not a blind test, and the hold-out is one 11-year window. The headline
-  figure still uses the kernel without it. Still untried: selecting on
-  predictive score rather than evidence, and a second hold-out window.
+  figure uses that kernel, and its ±3.2 ppm band for 2039 inherits the
+  under-coverage. Still untried: selecting on predictive score rather than
+  evidence, and a second hold-out window.
 - **Non-Gaussian likelihoods reach as far as Laplace and no further.** §16 adds
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it

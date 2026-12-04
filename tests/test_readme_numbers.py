@@ -297,8 +297,9 @@ def test_section_2_the_data_and_the_split():
     assert int(quoted(head, r"CO₂, (\d+) monthly means")) == c["n_obs"]
     first, last = quoted(head, r"monthly means \((\d{4}–\d{4})\)").split("–")
     assert (int(first), int(last)) == (int(c["t_min"]), int(c["t_max"]))
-    # "twelve free hyperparameters": eleven in the kernel plus the noise.
-    assert "whose twelve free hyperparameters" in head and c["full_fit"]["n_free"] == 12
+    # "fourteen free hyperparameters": thirteen in the kernel plus the noise.
+    n_free = SPELLED[quoted(head, r"whose\s+(\w+) free hyperparameters")]
+    assert n_free == c["full_fit"]["n_free"] == len(c["full_fit"]["theta"]) + 1
 
 
 def test_section_2_the_runs_are_converged_at_800_steps():
@@ -442,10 +443,35 @@ def test_section_2_the_quadratic_trend_arms():
     assert all(x["steps"] == 800 for x in others)
     assert "quadratic-trend arms run 2000 steps" in body
     # The paragraph about the model behind the hero figure.
-    nats, ppm_gap = quoted(body, r"ahead by ([\d.]+) nats and ([\d.]+) ppm")
-    assert_rounds_to(rqq["lml"] - rq["lml"], nats, "Sec. 2 hero model's evidence deficit")
-    assert_rounds_to(rq["rmse"] - rqq["rmse"], ppm_gap, "Sec. 2 hero model's RMSE deficit")
-    assert c["full_fit"]["n_free"] == 12          # the hero fit has no polynomial term
+    nats, ppm_gap = quoted(body, r"beats by ([\d.]+) nats and ([\d.]+) ppm")
+    assert_rounds_to(rqq["lml"] - rq["lml"], nats, "Sec. 2 hero model's evidence lead")
+    assert_rounds_to(rq["rmse"] - rqq["rmse"], ppm_gap, "Sec. 2 hero model's RMSE lead")
+    # The hero fit is the RQ + quadratic composite: same parameter count as
+    # its hold-out arm, same step budget, and converged by the same measure.
+    full = c["full_fit"]
+    assert full["n_free"] == len(rqq["theta"]) + 1 and full["steps"] == rqq["steps"]
+    assert 0 <= full["last_quarter"] < 0.05
+    assert int(quoted(body, r"refit on all (\d+) months")) == c["n_obs"]
+    f = c["forecast_2039"]
+    new, old, last = quoted(
+        body, r"the new fit forecasts ([\d.]+) ppm and the old one\s+([\d.]+), "
+              r"against ([\d.]+) over the last twelve observed months")
+    assert_rounds_to(f["rq_quad"]["mean"], new, "Sec. 2 2039 mean, RQ + quadratic")
+    assert_rounds_to(f["rq"]["mean"], old, "Sec. 2 2039 mean, RQ")
+    assert_rounds_to(f["last_12_months"], last, "Sec. 2 last twelve observed months")
+    hw_old, hw_new = quoted(body, r"from ±([\d.]+) ppm to ±([\d.]+)\.")
+    assert_rounds_to(f["rq"]["half_width"], hw_old, "Sec. 2 2039 half-width, RQ")
+    assert_rounds_to(f["rq_quad"]["half_width"], hw_new,
+                     "Sec. 2 2039 half-width, RQ + quadratic")
+    # "The 95% band changes more than the mean does."
+    assert (f["rq"]["half_width"] - f["rq_quad"]["half_width"]
+            > f["rq_quad"]["mean"] - f["rq"]["mean"] > 0)
+    cov, low, again = quoted(
+        body, r"covered (\d+)%\s+of held-out points there, not\s+95%, "
+              r"and ran ([\d.]+) ppm low, so ±([\d.]+) is\s+more")
+    assert again == hw_new
+    assert_rounds_to(100 * rqq["cover"], cov, "Sec. 2 hero model's hold-out coverage")
+    assert_rounds_to(rqq["bias"], low, "Sec. 2 hero model's hold-out bias")
     lim = README.split("## Limitations")[1].split("\n## ")[0]
     lim_rmse, lim_hand, lim_cov = quoted(
         lim, r"moves the forecast: ([\d.]+)\s+ppm against the hand-set ([\d.]+), "
@@ -453,6 +479,9 @@ def test_section_2_the_quadratic_trend_arms():
     assert_rounds_to(rqq["rmse"], lim_rmse, "Limitations RMSE, RQ + quadratic")
     assert_rounds_to(ref["rmse"], lim_hand, "Limitations hand-set RMSE")
     assert_rounds_to(100 * rqq["cover"], lim_cov, "Limitations coverage, RQ + quadratic")
+    assert_rounds_to(f["rq_quad"]["half_width"],
+                     quoted(lim, r"its ±([\d.]+) ppm band for 2039"),
+                     "Limitations 2039 half-width")
 
 
 def test_section_2_the_fitted_scale_mixture_at_a_20_year_lag():
