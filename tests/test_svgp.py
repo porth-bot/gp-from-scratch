@@ -1,0 +1,200 @@
+"""SVGP's q(u) half, checked against the collapsed bound it must reduce to.
+
+At fixed (theta, sigma^2, Z) the best q(u) has a closed form, and SGPR in
+gp/sparse.py already computes both it and the bound there. So every test
+below compares the uncollapsed, minibatched object to an implementation that
+is already pinned to the exact GP at Z = X (tests/test_sparse.py), rather than
+to numbers typed in by hand.
+"""
+
+import numpy as np
+import pytest
+
+from gp.kernels import RBF, Matern
+from gp.sparse import SGPR
+from gp.svgp import SVGP
+
+
+def _data(seed=0, n=96):
+    rng = np.random.default_rng(seed)
+    X = np.sort(rng.uniform(-4, 4, n)).reshape(-1, 1)
+    y = np.sin(1.3 * X).ravel() + 0.2 * X.ravel() + 0.15 * rng.standard_normal(n)
+    return X, y
+
+
+def _pair(kernel_factory=lambda: RBF(s2=1.2, l=0.8), M=10, noise_var=0.04, seed=0):
+    X, y = _data(seed)
+    Z = np.linspace(-4, 4, M).reshape(-1, 1)
+    sgpr = SGPR(kernel_factory(), Z=Z, noise_var=noise_var).fit(X, y)
+    svgp = SVGP(kernel_factory(), Z=Z, noise_var=noise_var).setup(X, y)
+    return X, y, sgpr, svgp
+
+
+def _optimum(svgp):
+    Lam, eta = svgp.natgrad_target(np.arange(svgp.n))
+    return Lam, eta
+
+
+@pytest.mark.parametrize("factory", [lambda: RBF(s2=1.2, l=0.8),
+                                     lambda: Matern(s2=0.9, l=1.1, nu=1.5)])
+def test_full_batch_unit_step_reaches_the_collapsed_bound(factory):
+    X, y, sgpr, svgp = _pair(factory)
+    before = svgp.elbo()
+    svgp.natgrad_step(np.arange(svgp.n), rho=1.0)
+    assert svgp.elbo() == pytest.approx(sgpr.elbo(), abs=1e-9)
+    assert before < svgp.elbo()
+
+
+def test_the_optimum_is_a_maximum_over_q():
+    """F is the max over q(u), so any other Gaussian q must score below it."""
+    X, y, sgpr, svgp = _pair()
+    svgp.natgrad_step(np.arange(svgp.n), rho=1.0)
+    m_star, S_star = svgp.moments()
+    rng = np.random.default_rng(1)
+    M = svgp.n_inducing
+    for _ in range(20):
+        R = 0.3 * rng.standard_normal((M, M))
+        S = S_star + R @ R.T
+        m = m_star + 0.2 * rng.standard_normal(M)
+        svgp.set_moments(m, S)
+        assert svgp.elbo() < sgpr.elbo()
+
+
+def test_predictions_at_the_optimum_are_sgprs():
+    X, y, sgpr, svgp = _pair()
+    svgp.natgrad_step(np.arange(svgp.n), rho=1.0)
+    Xs = np.linspace(-6, 6, 50).reshape(-1, 1)
+    mu_a, var_a = sgpr.predict(Xs)
+    mu_b, var_b = svgp.predict(Xs)
+    np.testing.assert_allclose(mu_b, mu_a, atol=1e-9)
+    np.testing.assert_allclose(var_b, var_a, atol=1e-9)
+    # far from every inducing point the band relaxes to the prior, as in SGPR
+    _, v_far = svgp.predict(np.array([[40.0]]))
+    assert v_far[0] == pytest.approx(1.2, rel=1e-9)
+
+
+def test_one_epoch_of_running_averages_is_exact():
+    """rho_t = 1/t over an equal-size partition averages the batch targets,
+    and the average of the targets is the full-batch target."""
+    X, y, sgpr, svgp = _pair()
+    Lam_star, eta_star = _optimum(svgp)
+    svgp.fit(X, y, batch_size=12, epochs=1, rng=np.random.default_rng(3))
+    np.testing.assert_allclose(svgp.Lam, Lam_star, rtol=1e-12, atol=1e-10)
+    np.testing.assert_allclose(svgp.eta, eta_star, rtol=1e-12, atol=1e-10)
+    assert svgp.elbo() == pytest.approx(sgpr.elbo(), abs=1e-8)
+
+
+def test_a_partial_epoch_is_not_exact():
+    """The exactness above is the partition, not luck: stop one batch short
+    and the iterate is an average over a subset, which is off the optimum."""
+    X, y, sgpr, svgp = _pair()
+    seen = []
+    svgp.fit(X, y, batch_size=12, epochs=1, rng=np.random.default_rng(3),
+             callback=lambda t, s: seen.append(s.elbo()))
+    assert len(seen) == 8
+    assert seen[-2] < sgpr.elbo() - 1e-3
+    assert seen[-1] == pytest.approx(sgpr.elbo(), abs=1e-8)
+
+
+def test_a_short_last_batch_is_dropped():
+    """96 points in batches of 10: nine full batches per epoch, never a tenth
+    of 6, whose (n / b) weight would be on a different batch size."""
+    X, y, sgpr, svgp = _pair()
+    sizes = []
+    orig = svgp.natgrad_step
+    svgp.natgrad_step = lambda idx, rho: (sizes.append(len(idx)), orig(idx, rho))[1]
+    svgp.fit(X, y, batch_size=10, epochs=2, rng=np.random.default_rng(9))
+    assert sizes == [10] * 18
+
+
+def test_a_constant_step_contracts_by_exactly_one_minus_rho():
+    X, y, sgpr, svgp = _pair()
+    Lam_star, eta_star = _optimum(svgp)
+    rho = 0.3
+    err0 = np.linalg.norm(svgp.Lam - Lam_star)
+    for t in range(1, 6):
+        svgp.natgrad_step(np.arange(svgp.n), rho=rho)
+        err = np.linalg.norm(svgp.Lam - Lam_star)
+        assert err == pytest.approx((1 - rho) ** t * err0, rel=1e-10)
+
+
+def test_a_constant_step_on_minibatches_does_not_converge():
+    """Constant rho < 1 keeps averaging fresh noise, so the bound hovers below
+    F rather than reaching it; the 1/t schedule on the same batches does reach it."""
+    X, y, sgpr, svgp = _pair()
+    svgp.fit(X, y, batch_size=8, epochs=30, rho=0.2, rng=np.random.default_rng(4))
+    gap_const = sgpr.elbo() - svgp.elbo()
+    assert gap_const > 1e-3
+    svgp2 = SVGP(RBF(s2=1.2, l=0.8), Z=svgp.Z, noise_var=0.04)
+    svgp2.fit(X, y, batch_size=8, epochs=30, rng=np.random.default_rng(4))
+    assert sgpr.elbo() - svgp2.elbo() < 1e-8
+
+
+def test_minibatch_estimates_average_to_the_full_bound_over_a_partition():
+    X, y, sgpr, svgp = _pair()
+    rng = np.random.default_rng(5)
+    m = rng.standard_normal(svgp.n_inducing)
+    R = rng.standard_normal((svgp.n_inducing,) * 2)
+    svgp.set_moments(m, 0.1 * R @ R.T + 0.5 * np.eye(svgp.n_inducing))
+    parts = np.split(rng.permutation(svgp.n), 6)
+    est = np.mean([svgp.elbo_estimate(p) for p in parts])
+    assert est == pytest.approx(svgp.elbo(), rel=1e-12)
+
+
+def test_data_term_matches_monte_carlo_over_f():
+    """E_q[log p(y_i|f_i)] by sampling u from q and f from p(f|u), against the
+    closed form: catches a missing shortfall or a wrong quadratic term."""
+    X, y, sgpr, svgp = _pair()
+    rng = np.random.default_rng(6)
+    M = svgp.n_inducing
+    R = rng.standard_normal((M, M))
+    svgp.set_moments(rng.standard_normal(M), 0.05 * R @ R.T + 0.1 * np.eye(M))
+    m, S = svgp.moments()
+    idx = np.arange(0, svgp.n, 7)
+    A = svgp.A[:, idx]
+    mu_v = rng.standard_normal((200_000, M)) @ np.linalg.cholesky(S).T + m
+    f = mu_v @ A + np.sqrt(svgp.lam[idx]) * rng.standard_normal((200_000, len(idx)))
+    s2 = svgp.noise_var
+    ll = -0.5 * np.log(2 * np.pi * s2) - 0.5 * (y[idx] - f) ** 2 / s2
+    mc = float(np.sum(ll.mean(axis=0)))
+    se = float(np.sqrt(np.sum(ll.var(axis=0)) / 200_000))
+    assert abs(svgp.data_term(idx) - mc) < 5 * se
+
+
+def test_kl_matches_the_closed_form_in_a_direct_computation():
+    X, y, sgpr, svgp = _pair()
+    rng = np.random.default_rng(7)
+    M = svgp.n_inducing
+    R = rng.standard_normal((M, M))
+    m, S = rng.standard_normal(M), 0.2 * R @ R.T + 0.3 * np.eye(M)
+    svgp.set_moments(m, S)
+    _, logdet = np.linalg.slogdet(S)
+    assert svgp.kl() == pytest.approx(0.5 * (np.trace(S) + m @ m - M - logdet), rel=1e-10)
+    svgp.set_moments(np.zeros(M), np.eye(M))
+    assert svgp.kl() == pytest.approx(0.0, abs=1e-12)
+
+
+def test_the_bound_never_exceeds_the_exact_evidence():
+    from gp.gp import GPRegressor
+    X, y, sgpr, svgp = _pair()
+    exact = GPRegressor(RBF(s2=1.2, l=0.8), noise_var=0.04).fit(X, y)
+    svgp.fit(X, y, batch_size=16, epochs=3, rng=np.random.default_rng(8))
+    assert svgp.elbo() <= exact.log_marginal_likelihood()
+
+
+def test_bad_arguments_raise():
+    X, y = _data()
+    Z = np.linspace(-4, 4, 5).reshape(-1, 1)
+    with pytest.raises(ValueError):
+        SVGP(RBF(), Z=Z, noise_var=0.0)
+    with pytest.raises(ValueError):
+        SVGP(RBF(), Z=np.zeros((0, 1)))
+    s = SVGP(RBF(), Z=Z).setup(X, y)
+    with pytest.raises(ValueError):
+        s.natgrad_step(np.arange(4), rho=0.0)
+    with pytest.raises(ValueError):
+        s.natgrad_step(np.arange(4), rho=1.5)
+    with pytest.raises(ValueError):
+        s.fit(X, y, batch_size=0)
+    with pytest.raises(ValueError):
+        SVGP(RBF(), Z=np.zeros((3, 2))).setup(X, y)

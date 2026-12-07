@@ -61,6 +61,7 @@ derived in Sec. 2 and checked against central differences in the tests.
 | [`gp/optimize.py`](gp/optimize.py) | Adam on the (negative) log evidence, with a callback for path logging, plus **multi-start ML-II** (the evidence is multimodal, §9) |
 | [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space: the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
 | [`gp/laplace.py`](gp/laplace.py) | **Non-Gaussian likelihoods** via the Laplace approximation (R&W Alg. 3.1/3.2): Bernoulli-logit, Poisson-log and a Gaussian control, a damped Newton solve that factorizes $B = I + W^{1/2}KW^{1/2}$ rather than $K$, the approximate log evidence, and predictive probabilities averaged over the latent by Gauss-Hermite quadrature, and the evidence gradient with its implicit $d\hat f/d\theta$ term (R&W Alg. 5.1) so ML-II is gradient ascent rather than a grid (§16) |
+| [`gp/svgp.py`](gp/svgp.py) | The **uncollapsed** sparse bound (Hensman et al. 2013): $q(u)=\mathcal N(m,S)$ in whitened coordinates, an unbiased minibatch estimate of the bound, and **natural-gradient** steps on minibatches. Hyperparameters and $Z$ are held fixed; at the optimal $q(u)$ the bound and the predictions equal the collapsed SGPR's exactly, which is what the tests check |
 | [`gp/nn.py`](gp/nn.py) | A finite-width one-hidden-layer ReLU network with **hand-written backprop**, the empirical object the NTK theory predicts |
 | [`gp/ntk.py`](gp/ntk.py) | Arc-cosine kernels $\kappa_0,\kappa_1$ (Cho & Saul 2009), the NNGP and NTK of that network, and the **closed-form linearized-GD trajectory** as a geometric series |
 
@@ -1277,7 +1278,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 519 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 534 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1357,8 +1358,15 @@ monthly record), is committed, so there is nothing to download.
   minibatching: every step touches all $n$ points, so §14's $n = 128{,}000$ row
   is bounded by what fits in memory, not by anything about the method. Keeping
   $q(u)$ explicit and stochastic, SVGP (Hensman et al. 2013), is the standard
-  next step and is not implemented here. Neither are deep or learned kernels,
-  which is the other half of what modern sparse GPs do with $Z$.
+  next step, and half of it is here: [`gp/svgp.py`](gp/svgp.py) fits $q(u)$ by
+  natural gradients on minibatches, and with step $1/t$ one pass over an
+  equal-size partition reproduces the collapsed optimum to float precision
+  (a property of the Gaussian likelihood, tested in `tests/test_svgp.py`).
+  The other half is not: the kernel hyperparameters, $\sigma^2$ and $Z$ stay
+  fixed at whatever they were (an SGPR fit, say), because the uncollapsed
+  bound's gradients in them are not implemented, and no section measures SVGP
+  at an $n$ the collapsed bound cannot reach. Deep or learned kernels are not
+  here either, which is the other half of what modern sparse GPs do with $Z$.
 - **The sparse results now reach $d = 2$, and one of the questions this bullet
   used to ask came back unanswerable rather than answered.** §15 settles two
   parts: k-means replaces the quantile rule, and "$Z$ spacing ≈ 0.7 fitted

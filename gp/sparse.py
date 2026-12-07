@@ -82,7 +82,8 @@ differentiation only through its diagonal, which is why that block goes through
 Honest limitations of what is here:
 
 - The bound is *collapsed*, so it needs all of y at once: no minibatching.
-  SVGP (Hensman et al. 2013) is the uncollapsed version that does.
+  SVGP (Hensman et al. 2013) is the uncollapsed version that does; gp/svgp.py
+  fits its q(u) on minibatches at hyperparameters and Z fixed here.
 - FITC is implemented to be measured, not recommended. Nothing here fixes it;
   the flag exists so that the failure can be reproduced in the same code path
   as the method that does not fail.

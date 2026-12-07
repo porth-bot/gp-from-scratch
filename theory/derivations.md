@@ -1275,6 +1275,26 @@ predictive distribution being conservative pointwise. It is not.
 - **SVGP** (Hensman et al. 2013) keeps `q(u)` uncollapsed so the bound
   decomposes over data points and can be minibatched, and admits non-Gaussian
   likelihoods. The collapsed bound (9.8) cannot: it needs all of `y` at once.
+  The `q(u)` half is now in `gp/svgp.py`. In whitened coordinates
+  `u = Luu v`, `q(v) = N(m, S)` and `A = Luu^{-1} Kuf`, the first two terms of
+  (9.7) plus the trace term are
+
+  ```
+  L(q) = sum_i [ log N(y_i | a_i^T m, sigma^2) - (lambda_i + a_i^T S a_i) / (2 sigma^2) ]
+         - KL( N(m, S) || N(0, I) ),        lambda_i = k(x_i, x_i) - ||a_i||^2,   (9.28)
+  ```
+
+  a sum over `i`, so `(n/b)` times a minibatch sum estimates it without bias.
+  In natural parameters `(Lambda, eta) = (S^{-1}, S^{-1} m)`, setting the
+  gradient of (9.28) to zero gives `Lambda* = I + sigma^{-2} A A^T`,
+  `eta* = sigma^{-2} A y`, the exact posterior of Sec. 9.3's linear-Gaussian
+  model in these coordinates, so `L(q*)` is (9.8). A natural-gradient step of
+  size `rho` on a minibatch `B` is `Lambda <- (1-rho) Lambda + rho (I +
+  (n/b) sigma^{-2} A_B A_B^T)`, and the same for `eta`. Both targets are linear
+  in the data, so with `rho_t = 1/t` the iterate is the running mean of the
+  targets, and over one pass of an equal-size partition that mean is
+  `(Lambda*, eta*)` exactly. Non-Gaussian likelihoods lose that linearity, and
+  the hyperparameter and `Z` gradients of (9.28) are not implemented.
 - Non-stationary and cusped kernels. `Gibbs` has no input-space derivative
   derived here and `Matern nu=0.5` has none to derive, so (9.20) does not apply
   to either; both raise rather than return something plausible.
