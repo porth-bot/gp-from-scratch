@@ -198,3 +198,58 @@ def test_bad_arguments_raise():
         s.fit(X, y, batch_size=0)
     with pytest.raises(ValueError):
         SVGP(RBF(), Z=np.zeros((3, 2))).setup(X, y)
+
+
+# -- store=False: A formed per batch, never for all n at once -------------------
+
+def test_streamed_columns_match_the_stored_ones():
+    """On-demand columns are the stored columns, so the two modes are one model."""
+    X, y, _, stored = _pair()
+    streamed = SVGP(RBF(s2=1.2, l=0.8), Z=stored.Z, noise_var=0.04).setup(X, y, store=False)
+    assert stored.stored and not streamed.stored
+    idx = np.random.default_rng(5).permutation(len(y))[:17]
+    for got, want in zip(streamed.columns(idx), stored.columns(idx)):
+        np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-14)
+
+
+def test_a_streamed_pass_reaches_the_collapsed_bound():
+    """One 1/t pass with A formed per batch lands on SGPR's optimum, and the
+    full bound accumulated in chunks (smaller than n, not dividing it) is F."""
+    X, y, sgpr, stored = _pair()
+    Lam_star, eta_star = _optimum(stored)
+    streamed = SVGP(RBF(s2=1.2, l=0.8), Z=stored.Z, noise_var=0.04)
+    streamed.CHUNK = 25
+    streamed.fit(X, y, batch_size=12, epochs=1, rng=np.random.default_rng(3), store=False)
+    assert streamed.A is None
+    np.testing.assert_allclose(streamed.Lam, Lam_star, rtol=1e-12, atol=1e-10)
+    np.testing.assert_allclose(streamed.eta, eta_star, rtol=1e-12, atol=1e-10)
+    assert streamed.elbo() == pytest.approx(sgpr.elbo(), abs=1e-8)
+    for got, want in zip(streamed.predict(X[::7]), sgpr.predict(X[::7])):
+        np.testing.assert_allclose(got, want, rtol=1e-9, atol=1e-10)
+
+
+def test_a_streamed_fit_holds_a_batch_of_a_not_all_of_it():
+    """The point of store=False, measured with tracemalloc. Doubling n adds
+    about 8 bytes per point to a streamed pass's peak (the shuffled index
+    array) and at least 8 M bytes per point to a stored one (A itself)."""
+    import tracemalloc
+
+    M, b = 32, 400
+    Z = np.linspace(-4, 4, M).reshape(-1, 1)
+
+    def peak(n, store):
+        rng = np.random.default_rng(0)
+        X = rng.uniform(-4, 4, (n, 1))
+        y = np.sin(X).ravel() + 0.1 * rng.standard_normal(n)
+        model = SVGP(RBF(s2=1.0, l=0.7), Z=Z, noise_var=0.01)
+        tracemalloc.start()
+        model.fit(X, y, batch_size=b, epochs=1, rng=np.random.default_rng(1), store=store)
+        _, top = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        return top
+
+    n = 20_000
+    per_point_stored = (peak(2 * n, True) - peak(n, True)) / n
+    per_point_streamed = (peak(2 * n, False) - peak(n, False)) / n
+    assert per_point_stored >= 8 * M
+    assert per_point_streamed <= 16

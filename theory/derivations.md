@@ -1274,7 +1274,12 @@ predictive distribution being conservative pointwise. It is not.
 
 - **SVGP** (Hensman et al. 2013) keeps `q(u)` uncollapsed so the bound
   decomposes over data points and can be minibatched, and admits non-Gaussian
-  likelihoods. The collapsed bound (9.8) cannot: it needs all of `y` at once.
+  likelihoods. The collapsed bound (9.8) cannot be minibatched: its log
+  determinant and quadratic form are not sums over points, so a minibatch gives
+  no unbiased estimate of it. It can be *streamed*, though. At fixed
+  hyperparameters it reads `y` only through `A A^T`, `A y`, `y^T y` and
+  `sum_i lambda_i`, which are sums, so one chunked pass evaluates it in
+  `O(b M)` memory.
   The `q(u)` half is now in `gp/svgp.py`. In whitened coordinates
   `u = Luu v`, `q(v) = N(m, S)` and `A = Luu^{-1} Kuf`, the first two terms of
   (9.7) plus the trace term are
@@ -1293,8 +1298,14 @@ predictive distribution being conservative pointwise. It is not.
   (n/b) sigma^{-2} A_B A_B^T)`, and the same for `eta`. Both targets are linear
   in the data, so with `rho_t = 1/t` the iterate is the running mean of the
   targets, and over one pass of an equal-size partition that mean is
-  `(Lambda*, eta*)` exactly. Non-Gaussian likelihoods lose that linearity, and
-  the hyperparameter and `Z` gradients of (9.28) are not implemented.
+  `(Lambda*, eta*)` exactly. That pass is the chunked evaluation of (9.8) above,
+  so at fixed hyperparameters SVGP reaches no `n` the collapsed bound cannot;
+  `SVGP.setup(..., store=False)` forms each batch's columns of `A` on demand,
+  and `tests/test_svgp.py` checks both the result and the memory. What
+  minibatching does buy is a hyperparameter step that does not wait for a full
+  pass, and a likelihood that is not Gaussian. Non-Gaussian likelihoods lose
+  the linearity above, and the hyperparameter and `Z` gradients of (9.28) are
+  not implemented.
 - Non-stationary and cusped kernels. `Gibbs` has no input-space derivative
   derived here and `Matern nu=0.5` has none to derive, so (9.20) does not apply
   to either; both raise rather than return something plausible.

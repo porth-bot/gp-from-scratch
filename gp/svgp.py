@@ -40,6 +40,17 @@ full-batch target, and therefore the collapsed optimum, to float precision.
 That is ``tests/test_svgp.py``'s sharpest check, and it is a property of the
 Gaussian likelihood (the target is linear in y), not of SVGP in general.
 
+Memory. ``setup(X, y, store=False)`` keeps only X, y and Luu and forms each
+batch's columns of A (and its lambda_i) when the batch is used, so a fit
+holds O(b M) of A at a time instead of O(n M). The same reading cuts the other
+way, and it is worth stating because it is easy to get wrong: the collapsed
+bound at fixed (theta, sigma^2, Z) needs y only through A A^T, A y, y^T y and
+sum(lambda), which are sums over points, so it streams in the same chunks. The
+1/t pass above *is* that streamed computation. At fixed hyperparameters,
+minibatching buys no n the collapsed bound cannot reach; what it buys in
+Hensman et al. is a hyperparameter step that does not wait for a full pass,
+and that is the half not implemented here.
+
 Lambda stays positive definite along the way: every target is at least I, and
 a convex combination of positive definite matrices is positive definite.
 
@@ -99,6 +110,7 @@ class SVGP:
     """
 
     JITTER = 1e-10
+    CHUNK = 4096        # points per chunk for full-data sums when A is not stored
 
     def __init__(self, kernel: "Kernel", Z: np.ndarray, noise_var: float = 0.1,
                  jitter: float = JITTER):
@@ -125,13 +137,15 @@ class SVGP:
 
     # -- the data-dependent pieces, computed once -------------------------------
 
-    def setup(self, X: np.ndarray, y: np.ndarray) -> "SVGP":
-        """Factor Kuu and form A = Luu^-1 Kuf and lambda_i for the whole data set.
+    def setup(self, X: np.ndarray, y: np.ndarray, store: bool = True) -> "SVGP":
+        """Factor Kuu and, with ``store``, form A = Luu^-1 Kuf and lambda_i.
 
-        This stores O(n M), which a real minibatch implementation would not:
-        it would form each batch's columns of A on demand. Storing them keeps
-        the minibatch and full-batch code paths reading the same numbers, which
-        is what the exactness tests need. q(u) is left where it was.
+        ``store=True`` keeps A and lambda for all n points, O(n M), so the
+        minibatch and full-batch code paths read the same stored numbers, which
+        is what the exactness tests need. ``store=False`` keeps neither
+        and forms each batch's columns on demand (``columns``), so memory is
+        O(b M) for a batch of size b; full-data quantities (``elbo``) are then
+        accumulated in chunks of ``CHUNK`` points. q(u) is left where it was.
         """
         self.X = np.atleast_2d(np.asarray(X, dtype=float))
         self.y = np.asarray(y, dtype=float)
@@ -146,12 +160,40 @@ class SVGP:
         Kuu = self.kernel(self.Z, self.Z)
         Kuu = Kuu + self.jitter * float(np.mean(np.diag(Kuu))) * np.eye(M)
         self.L_uu = np.linalg.cholesky(Kuu)
-        self.A = solve_lower(self.L_uu, self.kernel(self.Z, self.X))     # (M, n)
-        self.lam = np.maximum(
-            kernel_diag(self.kernel, self.X) - np.sum(self.A**2, axis=0), 0.0
-        )
+        self.A: "np.ndarray | None" = None
+        self.lam: "np.ndarray | None" = None
+        if store:
+            self.A, self.lam = self._form(self.X)                       # (M, n)
         self._ready = True
         return self
+
+    def _form(self, X: np.ndarray) -> "tuple[np.ndarray, np.ndarray]":
+        """A's columns and lambda_i for the rows of X."""
+        A = solve_lower(self.L_uu, self.kernel(self.Z, X))
+        lam = np.maximum(kernel_diag(self.kernel, X) - np.sum(A**2, axis=0), 0.0)
+        return A, lam
+
+    @property
+    def stored(self) -> bool:
+        """True when A and lambda are held for all n points."""
+        return self.A is not None
+
+    def columns(self, idx: np.ndarray) -> "tuple[np.ndarray, np.ndarray, np.ndarray]":
+        """(A_B, lambda_B, y_B) for the points idx, read or formed on demand."""
+        assert self._ready
+        idx = np.asarray(idx)
+        if self.A is not None and self.lam is not None:
+            return self.A[:, idx], self.lam[idx], self.y[idx]
+        A_B, lam_B = self._form(self.X[idx])
+        return A_B, lam_B, self.y[idx]
+
+    def _chunks(self) -> Iterator[np.ndarray]:
+        """All n indices in consecutive chunks, for full-data sums."""
+        if self.stored:
+            yield np.arange(self.n)
+            return
+        for start in range(0, self.n, self.CHUNK):
+            yield np.arange(start, min(start + self.CHUNK, self.n))
 
     @property
     def n(self) -> int:
@@ -188,13 +230,14 @@ class SVGP:
     def data_term(self, idx: "np.ndarray | None" = None) -> float:
         """sum over idx of E_q[log p(y_i | f_i)], each with its shortfall.
 
-        With idx=None, all n points. The full bound is data_term() - kl().
+        With idx=None, all n points (in chunks when A is not stored). The full
+        bound is data_term() - kl().
         """
         assert self._ready
+        if idx is None:
+            return sum(self.data_term(c) for c in self._chunks())
         m, S = self.moments()
-        A = self.A if idx is None else self.A[:, idx]
-        y = self.y if idx is None else self.y[idx]
-        lam = self.lam if idx is None else self.lam[idx]
+        A, lam, y = self.columns(idx)
         s2 = self.noise_var
         resid = y - A.T @ m
         quad_S = np.sum(A * (S @ A), axis=0)                # a_i^T S a_i
@@ -217,12 +260,10 @@ class SVGP:
 
     def natgrad_target(self, idx: np.ndarray) -> "tuple[np.ndarray, np.ndarray]":
         """(Lambda, eta) of the full step from a minibatch: where rho = 1 lands."""
-        assert self._ready
-        idx = np.asarray(idx)
-        A_B = self.A[:, idx]
-        w = self.n / len(idx) / self.noise_var
+        A_B, _, y_B = self.columns(idx)
+        w = self.n / len(A_B.T) / self.noise_var
         Lam_t = np.eye(self.n_inducing) + w * (A_B @ A_B.T)
-        eta_t = w * (A_B @ self.y[idx])
+        eta_t = w * (A_B @ y_B)
         return 0.5 * (Lam_t + Lam_t.T), eta_t
 
     def natgrad_step(self, idx: np.ndarray, rho: float) -> "SVGP":
@@ -237,7 +278,8 @@ class SVGP:
     def fit(self, X: np.ndarray, y: np.ndarray, batch_size: int, epochs: int = 1,
             rho: "Callable[[int], float] | float" = lambda t: 1.0 / t,
             rng: "np.random.Generator | None" = None,
-            callback: "Callable[[int, SVGP], None] | None" = None) -> "SVGP":
+            callback: "Callable[[int, SVGP], None] | None" = None,
+            store: bool = True) -> "SVGP":
         """Natural-gradient passes over shuffled minibatches.
 
         ``rho`` is a constant or a schedule t -> rho_t with t counted from 1
@@ -246,8 +288,9 @@ class SVGP:
         instead keeps a stationary spread around the optimum whose size grows
         with rho and shrinks with batch_size. A last short batch is dropped, so
         every step uses the same b and the (n / b) scaling stays unbiased.
+        ``store`` is passed to ``setup``; False keeps memory at O(b M).
         """
-        self.setup(X, y)
+        self.setup(X, y, store=store)
         if not 1 <= batch_size <= self.n:
             raise ValueError("batch_size must be in [1, n]")
         rng = np.random.default_rng() if rng is None else rng
