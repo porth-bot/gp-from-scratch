@@ -9,7 +9,7 @@
 # That number is measured, not estimated: 1537 s from a fresh clone on the
 # pinned environment. Four steps are most of it -- 16 (sparse2d, 684 s), 3
 # (CO2, 322 s with four ML-II fits; it now runs eight), 13 (FITC, 40 fits,
-# 171 s), 17 (Laplace, 83 s)
+# 171 s), 17 (Laplace, 83 s); 18 (EP, ~30 s) was added after that run
 # -- against 229 s for the other thirteen experiments and 48 s for the tests
 # and mypy. The README quotes ~28 min from a different run; Sec. 14 is the
 # section about why two runs of the same work disagree by that much, so take
@@ -27,7 +27,7 @@
 # datasets, fits, and tables reproduce exactly on the pinned environment in
 # requirements.txt. What is NOT reproducible is anything holding a clock or a
 # resident-set size, and that is more than one column: a fresh-clone rerun
-# leaves exactly four of the 21 PNGs modified -- sklearn_parity, rff,
+# leaves exactly four of the 22 PNGs modified -- sklearn_parity, rff,
 # rff_vs_sparse and cost_scaling -- and all four are the ones that plot
 # seconds. cost_scaling also plots peak RSS, which Sec. 14 measured at a 42%
 # spread over five runs on one idle machine, so its bytes column (traced NumPy
@@ -95,6 +95,7 @@ step "14. features vs inducing points, same gap"        experiments/rff_vs_spars
 step "15. cost: seconds, bytes, and the exponents"      experiments/cost_scaling.py
 step "16. sparse GPs at d=2: what survives the lift"   experiments/sparse2d.py
 step "17. Laplace: a likelihood that is not Gaussian"   experiments/laplace.py
+step "18. expectation propagation vs Laplace vs oracles" experiments/ep.py
 
 echo
 echo "=================================================================="

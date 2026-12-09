@@ -6,14 +6,14 @@ grokking's README, seven in diffusion's, seven in pinn's. This repo did not
 have it, and could not: it committed **no logs at all**. Twenty-one figures and
 a `reproduce.sh` that checks all of them byte-for-byte, so no *figure* here can
 go stale -- and nothing whatever looking at a number typed into a table, of
-which the README has several hundred across sixteen result sections.
+which the README has several hundred across seventeen result sections.
 
 `experiments/common.save_results` closes the first half of that: an experiment
 now writes the quantities its section quotes to `logs/<name>.json` beside the
 figure it saves, and `reproduce.sh` reports a log that comes back different the
 same way it reports a figure that does. This file is the second half.
 
-**It covers fifteen of the sixteen sections so far**, and `NOT_YET` below names
+**It covers sixteen of the seventeen sections so far**, and `NOT_YET` below names
 the other one explicitly rather than leaving the hole to be discovered:
 `test_every_result_section_is_either_instrumented_or_listed` fails when a
 section is added or renamed, so extending the README forces a decision about
@@ -106,6 +106,7 @@ INSTRUMENTED = {
     "rff_vs_sparse": "13.",
     "sparse2d": "15.",
     "laplace": "16.",
+    "ep": "17.",
 }
 
 # The sections whose experiments do not write a log yet. Listed, not silent:
@@ -157,7 +158,7 @@ def quoted(text: str, pattern: str) -> str:
 # of magnitude"), and a count typed as a word drifts the way a digit does.
 SPELLED = {word: k for k, word in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve "
-    "thirteen fourteen fifteen sixteen".split())}
+    "thirteen fourteen fifteen sixteen seventeen".split())}
 
 
 def assert_rounds_to(measured: float, printed: str, what: str) -> None:
@@ -2184,7 +2185,7 @@ def test_section_15_limitations_paragraph():
 # -- Sec. 16: Laplace (experiments/laplace.py) -------------------------------
 
 def _sec16():
-    """§16 is the last `###` section, so cut it at the next `##` heading."""
+    """§16, cut at the next `##` heading in case it is ever the last `###` one."""
     return section("16.").split("\n## ", 1)[0]
 
 
@@ -2406,6 +2407,135 @@ def test_section_16_limitations_paragraph():
     alphas = [a["theta"][2] for a in rq["ascents"]]
     assert_rounds_to(max(alphas) / min(alphas), quoted(para, r"a factor of (\d+)\s+apart"),
                      "Limitations alpha spread")
+
+
+# -- Sec. 17: expectation propagation (experiments/ep.py) --------------------
+
+def _sec17():
+    return section("17.").split("\n## ", 1)[0]
+
+
+def _sec17_tables():
+    body = _sec17()
+    amp, rest = body.split("**And unlike Laplace's", 1)
+    return amp, rest
+
+
+def test_section_17_gaussian_control_is_exact():
+    c = log("ep")["control"]
+    row = cells(_sec17(), "max abs. difference")
+    for key, cell in zip(("mean", "var", "log_ml"), row[1:4]):
+        assert cell.startswith("< "), f"Sec. 17 control {key}: {cell!r} is not a bound"
+        assert c[key] < float(cell[2:]), f"Sec. 17 control {key} diff {c[key]}"
+    assert int(row[4]) == c["n_sweeps"] == 2
+
+
+def test_section_17_laplace_rows_are_section_16s_numbers():
+    """Same data, kernels, seeds and samples: the shared columns must agree."""
+    for sweep in ("amplitude", "size"):
+        for a, b in zip(log("ep")[sweep], log("laplace")[sweep]):
+            assert abs(a["laplace_log_ml"] - b["log_ml"]) < 1e-9
+            assert abs(a["log_Z"] - b["log_Z"]) < 1e-9
+            assert abs(a["laplace_prob_err"] - b["prob_err"]) < 1e-9
+
+
+def _exact_row(text, label):
+    """Cells of the one row whose label is exactly ``label``.
+
+    ``cells`` matches by prefix, and §17 has both "oracle's own sd" and
+    "oracle's own sd of $p$".
+    """
+    hits = [ln for ln in text.splitlines()
+            if ln.startswith("|") and ln.strip("| ").split("|")[0].strip() == label]
+    assert len(hits) == 1, f"{label!r} labels {len(hits)} rows"
+    return [c.strip().replace("−", "-").lstrip("+")
+            for c in hits[0].strip().strip("|").split("|")][1:]
+
+
+def test_section_17_amplitude_table():
+    rows = log("ep")["amplitude"]
+    amp, _ = _sec17_tables()
+    assert [float(h) for h in cells(amp, "$s^2$")[1:]] == [r["s2"] for r in rows]
+    for label, get in [
+        (r"Laplace $\log \hat Z - \log Z$ (nats)", lambda r: r["laplace_log_Z_err"]),
+        (r"EP $\log Z_{EP} - \log Z$ (nats)", lambda r: r["ep_log_Z_err"]),
+        ("oracle's own sd", lambda r: r["log_Z_sd"]),
+        ("second oracle minus first", lambda r: r["t_log_Z"] - r["log_Z"]),
+        (r"Laplace $\max \lvert\Delta p\rvert$", lambda r: r["laplace_prob_err"]),
+        (r"EP $\max \lvert\Delta p\rvert$", lambda r: r["ep_prob_err"]),
+        ("oracle's own sd of $p$", lambda r: r["prob_sd"]),
+        ("Laplace latent sd / exact", lambda r: r["laplace_sd_ratio"]),
+        ("EP latent sd / exact", lambda r: r["ep_sd_ratio"]),
+    ]:
+        printed = _exact_row(amp, label)
+        assert len(printed) == len(rows), label
+        for r, cell in zip(rows, printed):
+            assert_rounds_to(get(r), cell, f"Sec. 17 amplitude {label} s2={r['s2']}")
+    assert [int(c) for c in _exact_row(amp, "EP sweeps")] == [r["ep_sweeps"] for r in rows]
+
+
+def test_section_17_amplitude_prose():
+    rows = log("ep")["amplitude"]
+    amp, _ = _sec17_tables()
+    by = {r["s2"]: r for r in rows}
+    # probability error at or below the oracle's sd up to s2=4 ("at or near")
+    for s2 in (0.25, 1.0):
+        assert by[s2]["ep_prob_err"] < by[s2]["prob_sd"]
+    assert by[4.0]["ep_prob_err"] < 1.5 * by[4.0]["prob_sd"]
+    for s2, word in ((16.0, "13"), (64.0, "10")):
+        assert_rounds_to(by[s2]["laplace_prob_err"] / by[s2]["ep_prob_err"], word,
+                         f"Sec. 17 probability ratio at s2={s2}")
+    assert "13 and 10\ntimes smaller" in amp
+    for s2 in (0.25, 1.0):
+        assert abs(by[s2]["ep_log_Z_err"]) < by[s2]["log_Z_sd"]
+    for s2, pct in ((4.0, "81"), (64.0, "27")):
+        assert_rounds_to(100 * (1 - by[s2]["ep_log_Z_err"] / by[s2]["laplace_log_Z_err"]),
+                         pct, f"Sec. 17 evidence error removed at s2={s2}")
+    assert_rounds_to(-by[64.0]["ep_log_Z_err"], "0.127", "Sec. 17 EP shortfall at s2=64")
+    assert -by[64.0]["ep_log_Z_err"] > 20 * by[64.0]["log_Z_sd"]
+    assert_rounds_to(100 * (1 - by[64.0]["ep_sd_ratio"]), "4.9", "EP latent sd shortfall")
+    assert_rounds_to(100 * (1 - by[64.0]["laplace_sd_ratio"]), "7.1", "Laplace sd shortfall")
+    t_ess = [r["t_ess_frac"] for r in rows]
+    p_ess = [r["ess_frac"] for r in rows]
+    assert_rounds_to(100 * min(t_ess), "41", "t-oracle ESS min")
+    assert_rounds_to(100 * max(t_ess), "61", "t-oracle ESS max")
+    assert_rounds_to(100 * min(p_ess), "2.8", "prior-oracle ESS min")
+    assert_rounds_to(100 * max(p_ess), "27", "prior-oracle ESS max")
+    assert max(abs(r["t_log_Z"] - r["log_Z"]) for r in rows) <= 0.00255
+    assert "41% to 61%" in amp and "2.8% to 27%" in amp
+
+
+def test_section_17_size_table_and_prose():
+    rows = log("ep")["size"]
+    _, size = _sec17_tables()
+    assert [int(h) for h in cells(size, "$n$")[1:]] == [r["n"] for r in rows]
+    for label, get in [
+        ("Laplace error vs second oracle", lambda r: r["laplace_log_ml"] - r["t_log_Z"]),
+        ("EP error vs second oracle", lambda r: r["ep_log_ml"] - r["t_log_Z"]),
+        ("second oracle's sd", lambda r: r["t_log_Z_sd"]),
+        ("prior oracle's sd", lambda r: r["log_Z_sd"]),
+        (r"Laplace $\max", lambda r: r["laplace_prob_err"]),
+        (r"EP $\max", lambda r: r["ep_prob_err"]),
+    ]:
+        printed = cells(size, label)[1:]
+        assert len(printed) == len(rows), label
+        for r, cell in zip(rows, printed):
+            assert_rounds_to(get(r), cell, f"Sec. 17 size {label} n={r['n']}")
+    lap = [-(r["laplace_log_ml"] - r["t_log_Z"]) for r in rows]
+    ep = [-(r["ep_log_ml"] - r["t_log_Z"]) for r in rows]
+    assert_rounds_to(min(lap), "0.086", "Laplace size min")
+    assert_rounds_to(max(lap), "0.125", "Laplace size max")
+    assert "within 0.086 to 0.125" in size
+    assert all(e <= 0.25 * la for e, la in zip(ep[1:], lap[1:])), "not a quarter or less"
+    assert abs(ep[0]) < rows[0]["t_log_Z_sd"]                  # "near zero at n = 4"
+    assert max(r["t_log_Z_sd"] for r in rows) < 0.00305       # "at or below 0.003"
+    assert_rounds_to(rows[-1]["log_Z_sd"], "0.027", "prior oracle sd at n=32")
+    for r in rows[-2:]:                                       # n >= 24
+        assert r["ep_prob_err"] < r["prob_sd"]
+        assert_rounds_to(r["prob_sd"], "0.005", f"prior oracle p sd n={r['n']}")
+    # EP's evidence error is the smaller one in every cell of both sweeps
+    assert all(abs(r["ep_log_Z_err"]) < abs(r["laplace_log_Z_err"])
+               for r in log("ep")["amplitude"] + rows)
 
 
 # -- the instrument's own coverage -------------------------------------------

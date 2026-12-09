@@ -61,6 +61,7 @@ derived in Sec. 2 and checked against central differences in the tests.
 | [`gp/optimize.py`](gp/optimize.py) | Adam on the (negative) log evidence, with a callback for path logging, plus **multi-start ML-II** (the evidence is multimodal, §9) |
 | [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space: the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
 | [`gp/laplace.py`](gp/laplace.py) | **Non-Gaussian likelihoods** via the Laplace approximation (R&W Alg. 3.1/3.2): Bernoulli-logit, Poisson-log and a Gaussian control, a damped Newton solve that factorizes $B = I + W^{1/2}KW^{1/2}$ rather than $K$, the approximate log evidence, and predictive probabilities averaged over the latent by Gauss-Hermite quadrature, and the evidence gradient with its implicit $d\hat f/d\theta$ term (R&W Alg. 5.1) so ML-II is gradient ascent rather than a grid (§16) |
+| [`gp/ep.py`](gp/ep.py) | **Expectation propagation** (R&W Alg. 3.5/3.6) for the same likelihoods: sequential moment-matching site updates, tilted moments by a trapezoid rule on a window derived from log-concavity (checked against the probit closed form), the EP evidence in a form that never divides by a site precision (theory §10.7), and predictions. Exact on the Gaussian control through the quadrature, no special case (§17) |
 | [`gp/svgp.py`](gp/svgp.py) | The **uncollapsed** sparse bound (Hensman et al. 2013): $q(u)=\mathcal N(m,S)$ in whitened coordinates, an unbiased minibatch estimate of the bound, and **natural-gradient** steps on minibatches. Hyperparameters and $Z$ are held fixed; at the optimal $q(u)$ the bound and the predictions equal the collapsed SGPR's exactly, which is what the tests check. `store=False` forms each batch's columns of $A$ on demand, so a fit holds $O(bM)$ of $A$ instead of $O(nM)$ |
 | [`gp/nn.py`](gp/nn.py) | A finite-width one-hidden-layer ReLU network with **hand-written backprop**, the empirical object the NTK theory predicts |
 | [`gp/ntk.py`](gp/ntk.py) | Arc-cosine kernels $\kappa_0,\kappa_1$ (Cho & Saul 2009), the NNGP and NTK of that network, and the **closed-form linearized-GD trajectory** as a geometric series |
@@ -1233,11 +1234,102 @@ flatness visible in a few hundred fits instead of hiding it behind an argmax on
 an edge.
 
 **What this does not do.** No probit link (it needs $\log \Phi$, and this
-library is NumPy-only by rule; see the Provenance note on scikit-learn). No
-comparison against expectation propagation, which is the other standard
-approximation and is usually the more accurate one on exactly this model, so the
-errors above should be read as "what Laplace costs", not "what approximate
-inference costs".
+library is NumPy-only by rule; see the Provenance note on scikit-learn). The
+comparison against expectation propagation is §17: it cuts the probability
+errors above about tenfold where the oracle can resolve them, but leaves most
+of the evidence error at large $s^2$, so the evidence column above is partly
+what approximate inference costs on this model, not only what Laplace costs.
+
+### 17. Expectation propagation, against the same oracle (`experiments/ep.py`)
+
+§16 ended on a caveat: expectation propagation is the other standard
+approximation for this model and usually the more accurate one, so its numbers
+were what *Laplace* costs and not necessarily what approximate inference costs.
+`gp/ep.py` implements EP (R&W Alg. 3.5 and 3.6) and this section runs it
+through §16's two sweeps: same data, same kernels, same oracle seeds and sample
+counts, so the Laplace rows below are §16's numbers again and the EP rows sit
+beside them.
+
+EP fits the Gaussian by matching moments one likelihood factor at a time
+instead of at the mode. Each update needs the normalizer, mean and variance of
+a one-dimensional "tilted" density, and for the logit link those have no closed
+form, so `gp/ep.py` integrates them numerically on a window it derives from the
+density's concavity. The evidence formula and the cancellation that keeps it
+stable when a site carries almost no information are in
+[`theory/derivations.md` §10.7](theory/derivations.md).
+
+<p align="center"><img src="figures/ep.png" width="1000"></p>
+
+**The control first.** With a Gaussian likelihood EP is exact, and `gp/ep.py`
+has no special case for it, so this checks the quadrature, the site updates and
+the evidence together against `GPRegressor`:
+
+| | predictive mean | predictive var | log evidence | sweeps |
+|---|---|---|---|---|
+| max abs. difference | < 1e-13 | < 1e-13 | < 1e-12 | 2 |
+
+The tests add three exact checks the experiment cannot make: the tilted moments
+against the probit link's closed form at a cavity variance of 64, a single site
+against direct quadrature, and three sites against a brute-force 3-D integral,
+where EP is within 2e-3 nats at $s^2 = 64$ and Laplace is off by more than 0.2.
+
+**The amplitude sweep** ($n = 12$, $\ell = 1$, errors against §16's oracle):
+
+| $s^2$ | 0.25 | 1 | 4 | 16 | 64 |
+|---|---|---|---|---|---|
+| Laplace $\log \hat Z - \log Z$ (nats) | −0.0069 | −0.0330 | −0.0770 | −0.1295 | −0.1728 |
+| EP $\log Z_{EP} - \log Z$ (nats) | −0.0003 | −0.0013 | −0.0147 | −0.0605 | −0.1270 |
+| oracle's own sd | 0.0020 | 0.0034 | 0.0037 | 0.0037 | 0.0054 |
+| second oracle minus first | −0.0007 | −0.0001 | +0.0013 | +0.0025 | +0.0021 |
+| Laplace $\max \lvert\Delta p\rvert$ | 0.0012 | 0.0106 | 0.0347 | 0.0862 | 0.1675 |
+| EP $\max \lvert\Delta p\rvert$ | 0.0001 | 0.0004 | 0.0016 | 0.0066 | 0.0167 |
+| oracle's own sd of $p$ | 0.0004 | 0.0008 | 0.0011 | 0.0009 | 0.0019 |
+| Laplace latent sd / exact | 0.997 | 0.985 | 0.967 | 0.945 | 0.929 |
+| EP latent sd / exact | 1.000 | 0.999 | 0.991 | 0.971 | 0.951 |
+| EP sweeps | 4 | 5 | 6 | 8 | 9 |
+
+**EP fixes the probabilities and only part of the evidence.** Up to $s^2 = 4$
+EP's probability error is at or below the oracle's own sd, so the oracle can
+only say it is small; at $s^2 = 16$ and $64$ it is resolvable and 13 and 10
+times smaller than Laplace's (0.1675 to 0.0167 at $s^2 = 64$). The evidence does
+not follow. At $s^2 = 0.25$ and $1$ EP's evidence error is inside the oracle's
+sd, at $s^2 = 4$ it removes 81% of Laplace's, and at $s^2 = 64$ only 27%: EP is
+still 0.127 nats low there, over twenty times the oracle's own sd. EP's latent sd also comes out
+short at large amplitude, by 4.9% against Laplace's 7.1%.
+
+**I did not expect that 0.127, so it was measured a second way.** The second
+oracle shares nothing with the first: it importance-samples from a
+4-degree-of-freedom t centred on EP's own posterior (covariance inflated 1.2×)
+instead of from the prior, keeps an effective sample size of 41% to 61%
+against the prior sampler's 2.8% to 27%, and agrees with it to 0.0025 nats or
+better in every column. So the shortfall belongs to EP on this model, not to
+the oracle. Where EP *is* nearly exact on the evidence is small problems: on
+the three-point test above it is within 2e-3 nats even at $s^2 = 64$.
+
+**And unlike Laplace's, EP's evidence error grows with $n$.** The size sweep
+($s^2 = 4$) is scored here against the second oracle, because the prior
+sampler's sd reaches 0.027 nats by $n = 32$ while the t sampler's stays at or
+below 0.003:
+
+| $n$ | 4 | 8 | 16 | 24 | 32 |
+|---|---|---|---|---|---|
+| Laplace error vs second oracle (nats) | −0.0863 | −0.0939 | −0.1059 | −0.1247 | −0.1128 |
+| EP error vs second oracle (nats) | −0.0006 | −0.0093 | −0.0211 | −0.0290 | −0.0274 |
+| second oracle's sd | 0.0012 | 0.0008 | 0.0020 | 0.0015 | 0.0030 |
+| prior oracle's sd | 0.0022 | 0.0023 | 0.0046 | 0.0113 | 0.0266 |
+| Laplace $\max \lvert\Delta p\rvert$ | 0.0310 | 0.0354 | 0.0348 | 0.0309 | 0.0245 |
+| EP $\max \lvert\Delta p\rvert$ | 0.0018 | 0.0014 | 0.0022 | 0.0023 | 0.0034 |
+
+Laplace's evidence error moves within 0.086 to 0.125 nats across the sweep. EP's starts near zero at
+$n = 4$ and reaches about 0.03 by $n = 24$, still a quarter of Laplace's or
+less. The probability errors at $n \ge 24$ are scored against the prior
+oracle, whose own sd there (0.005) is larger than EP's error, so those two EP
+cells say "below the oracle's resolution" and nothing finer.
+
+**What this does not do.** No gradient of $\log Z_{EP}$, so no ML-II through
+EP: the gradient exists in closed form at a fixed point (R&W §5.5.2) and is not
+implemented. Nothing sparse. The sweeps are one dataset per cell, so how the
+EP shortfall depends on the labels, not just on $s^2$ and $n$, is not measured.
 
 ## Reproduce
 
@@ -1246,7 +1338,7 @@ One command, from a clean clone:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # tests, mypy, then all 17 experiments: ~28 min total
+./reproduce.sh                  # tests, mypy, then all 18 experiments: ~28 min total
 ```
 
 `requirements.txt` pins the exact versions every committed figure and number was
@@ -1255,7 +1347,7 @@ CI goes on testing against current releases on 3.9 and 3.12.
 
 **How exact is it? The script tells you, rather than this paragraph asking to
 be believed.** Rerunning the whole suite in that pinned environment regenerates
-17 of the 21 committed PNGs byte-for-byte: every experiment is seeded and
+18 of the 22 committed PNGs byte-for-byte: every experiment is seeded and
 NumPy's bit generators are stable across versions, so the datasets, the ML-II
 fits, and the tables are identical. The four that differ are
 `sklearn_parity.png`, `rff.png`, `rff_vs_sparse.png` and `cost_scaling.png`,
@@ -1278,7 +1370,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 537 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 560 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1298,13 +1390,14 @@ python rff_vs_sparse.py         # ~40 s (features vs inducing points, same gap)
 python cost_scaling.py          # ~60 s (time, memory, exponents; --max-n 8000 skips the top)
 python sparse2d.py              # ~12 min (sparse GPs one dimension up; the longest single step)
 python laplace.py               # ~133 s (Laplace vs an oracle; + ML-II by gradient vs grid)
+python ep.py                    # ~30 s (EP vs Laplace vs two oracles)
 ```
 
 Figures land in `figures/`. Every table above is printed by the scripts, and
 the sections that have been instrumented so far also write their numbers to
 `logs/<experiment>.json`, which `tests/test_readme_numbers.py` checks this
 README's tables against and `reproduce.sh` checks for drift alongside the
-figures. Fifteen of the sixteen sections are covered so far; the test names the
+figures. Sixteen of the seventeen sections are covered so far; the test names the
 other one (§14), so the gap is visible rather than assumed away.
 
 Seeds are fixed. The only data file, `data/co2_mm_mlo.txt` (the Mauna Loa
@@ -1416,10 +1509,11 @@ monthly record), is committed, so there is nothing to download.
   nats at $s^2=0.25$ and 0.173 at $s^2=64$, while eight-fold more data moves it
   1.4×. ML-II is no longer restricted to a grid: the evidence gradient, implicit
   term and all, is implemented and finite-difference checked (theory §10.5),
-  but two things still stop there, and one new one. **Expectation propagation is
-  not implemented**, and on this exact model it is usually the more accurate
-  approximation, so §16's numbers are what *Laplace* costs, not what
-  approximate inference costs. And **the oracle that measures all of it runs
+  but two things still stop there, and one new one. **Expectation propagation
+  (§17) has no evidence gradient yet**, so ML-II still goes through Laplace,
+  and EP's own evidence is 0.127 nats low at $s^2=64$ by two independent
+  oracles, so a better approximation of the same Gaussian form does not close
+  that gap. And **the oracle that measures all of it runs
   out before the method does**: prior importance sampling has an effective
   sample size that falls 166× between $n=4$ and $n=32$, so nothing above
   $n \approx 32$ is checked against an exact answer at all. And **the gradient

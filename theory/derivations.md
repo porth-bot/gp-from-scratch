@@ -1582,10 +1582,12 @@ of hiding it behind a boundary argmax.
 
 ### 10.6 What is missing here, and why it is not small
 
-**Expectation propagation is not implemented.** On binary classification EP is
-usually the more accurate approximation, and often by more than the gap Sec. 16
-measures, so those numbers are what *Laplace* costs, not what approximate
-inference costs.
+**Expectation propagation is §10.7, and it closes less than expected.** EP
+(`gp/ep.py`) cuts the predictive-probability error about tenfold wherever the
+oracle can resolve it in Sec. 17, but at $s^2 = 64$ it removes only about a quarter of Laplace's evidence
+error, and a second, independent oracle agrees. So the Laplace evidence numbers
+of Sec. 16 are partly what approximate inference costs on this model, not only
+what Laplace costs.
 
 **Nothing here is sparse.** Every quantity above factorizes an $n\times n$
 matrix, so the inducing-point machinery of Sec. 9 and this section do not meet:
@@ -1596,6 +1598,76 @@ would be and what most of the applied literature actually uses.
 judges all of this draws from the prior, and its effective sample size falls
 below 0.5% by $n = 32$ (Sec. 16), so the error measurements stop where the
 sampler stops rather than where the approximation does.
+
+### 10.7 Expectation propagation and its evidence
+
+EP keeps $q(f) = \mathcal N(f \mid \mu, \Sigma)$ in the form the Gaussian
+likelihood would give, with every factor $p(y_i\mid f_i)$ replaced by an
+unnormalized Gaussian site $\tilde Z_i\,\mathcal N(f_i \mid \tilde\mu_i, \tilde\sigma_i^2)$.
+Write $\tilde\tau_i = \tilde\sigma_i^{-2}$, $\tilde\nu_i = \tilde\tau_i\tilde\mu_i$,
+$\tilde S = \operatorname{diag}(\tilde\tau)$. Then, exactly as in §10.3 with
+$\tilde S$ in place of $W$,
+
+$$\Sigma = (K^{-1} + \tilde S)^{-1} = K - K\tilde S^{1/2}B^{-1}\tilde S^{1/2}K,\qquad
+\mu = \Sigma\tilde\nu,\qquad B = I + \tilde S^{1/2}K\tilde S^{1/2}.$$
+
+**The update.** Remove site $i$ from $q$'s marginal at $f_i$: the cavity has
+precision $\tau_{-i} = \Sigma_{ii}^{-1} - \tilde\tau_i$ and
+$\nu_{-i} = \mu_i/\Sigma_{ii} - \tilde\nu_i$. Multiply it by the true factor
+and take the normalizer $\hat Z_i$, mean $\hat\mu_i$ and variance $\hat\sigma_i^2$
+of the result (the *tilted* distribution). The new site is the one that makes
+cavity times site have those two moments:
+$\tilde\tau_i = \hat\sigma_i^{-2} - \tau_{-i}$, $\tilde\nu_i = \hat\mu_i/\hat\sigma_i^2 - \nu_{-i}$.
+For a log-concave likelihood the tilted variance is at most the cavity's, so
+$\tilde\tau_i \ge 0$ and $\tilde S^{1/2}$ exists. That is the only property
+§10's likelihoods need here.
+
+**The evidence.** Choose $\tilde Z_i$ so that cavity times site integrates to
+$\hat Z_i$: since the product of two Gaussians in $f_i$ integrates to a Gaussian
+density in the difference of their means,
+
+$$\tilde Z_i = \hat Z_i \big/ \mathcal N\!\left(\mu_{-i} \mid \tilde\mu_i,\, \sigma^2_{-i} + \tilde\sigma_i^2\right).$$
+
+The approximate evidence is then a Gaussian integral,
+$Z_{EP} = \prod_i \tilde Z_i \int \mathcal N(f\mid 0,K)\prod_i\mathcal N(f_i\mid\tilde\mu_i,\tilde\sigma_i^2)\,df
+= \prod_i \tilde Z_i\;\mathcal N(\tilde\mu \mid 0, K + \tilde S^{-1})$.
+
+Taken literally this divides by $\tilde\tau_i$ in three places, and a site
+that carries almost no information ($\tilde\tau_i \to 0$) would make it a
+difference of large numbers. Two identities remove every such division.
+First, $K + \tilde S^{-1} = \tilde S^{-1/2}B\tilde S^{-1/2}$, so the
+log-determinant is $\log|B| - \sum_i\log\tilde\tau_i$, and together with the
+$\tfrac12\sum_i\log(\sigma_{-i}^2 + \tilde\tau_i^{-1})$ from the $\tilde Z_i$ the
+$\log\tilde\tau_i$ terms cancel to $\tfrac12\sum_i\log(1 + \tilde\tau_i\sigma^2_{-i})$.
+Second, with $u = \tilde S^{-1/2}\tilde\nu$, the quadratic form is
+$u^\top B^{-1}u = u^\top u - u^\top(I - B^{-1})u$, and
+$I - B^{-1} = \tilde S^{1/2}(K^{-1} + \tilde S)^{-1}\tilde S^{1/2}$ (push-through), so
+$u^\top B^{-1} u = \sum_i \tilde\nu_i^2/\tilde\tau_i - \tilde\nu^\top\Sigma\tilde\nu$.
+The $\tilde\nu_i^2/\tilde\tau_i$ terms then cancel against the same terms in
+$(\mu_{-i} - \tilde\mu_i)^2/(2(\sigma_{-i}^2 + \tilde\sigma_i^2))$, leaving
+
+$$\log Z_{EP} = \sum_i \log\hat Z_i + \tfrac12\sum_i\log(1 + \tilde\tau_i\sigma^2_{-i})
+- \sum_i \log L_{ii} + \tfrac12\tilde\nu^\top\Sigma\tilde\nu
++ \sum_i\frac{\tilde\tau_i\mu_{-i}^2 - 2\mu_{-i}\tilde\nu_i - \tilde\nu_i^2\sigma_{-i}^2}{2(1 + \tilde\tau_i\sigma_{-i}^2)}, \tag{10.7}$$
+
+with $L$ the Cholesky factor of $B$. With no data every site is zero and
+(10.7) is zero, as it should be. With a Gaussian likelihood EP's fixed point is
+the exact posterior and (10.7) must be the exact log marginal likelihood;
+`tests/test_ep.py` checks that, and checks a single site against direct
+quadrature, where EP is exact by construction.
+
+**Prediction** is §10.4 with $\tilde S$ for $W$: the latent mean at $x_*$ is
+$k_*^\top(\tilde\nu - \tilde S^{1/2}B^{-1}\tilde S^{1/2}K\tilde\nu)$ and the
+variance $k_{**} - \lVert L^{-1}\tilde S^{1/2}k_*\rVert^2$ (R&W Alg. 3.6).
+
+**The tilted moments** are the one place the likelihood enters, and for the
+logit link they have no closed form. `gp/ep.py` integrates them by the
+trapezoid rule on a window chosen from the concavity of the tilted log density
+$g$: $g'' \le -1/\sigma_{-}^2$, so beyond twelve cavity standard deviations
+from $g$'s maximum the integrand is below $e^{-72}$ of its peak, and the
+spacing is set by the narrower of the cavity scale and $(-g'')^{-1/2}$ at the
+peak. The tests check it against the probit link's closed-form moments, at a
+cavity variance of 64 where the factor is nearly a step.
 
 ---
 

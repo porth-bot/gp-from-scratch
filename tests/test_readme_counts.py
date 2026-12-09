@@ -10,7 +10,7 @@ property: it is in the paragraph that tells a reader what a correct run looks
 like, so the one number a newcomer can check first was the wrong one.
 
 The figure checks below are structural rather than numerical: they pin the
-README's "17 of the 21" against the PNGs actually committed, and pin the four
+README's "18 of the 22" against the PNGs actually committed, and pin the four
 files it names as machine-dependent against the whitelist ``reproduce.sh``
 applies when it reports drift. Those two lists disagreeing is how a figure
 quietly acquires permission to change.

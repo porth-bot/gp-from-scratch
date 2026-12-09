@@ -68,9 +68,10 @@ what the gradient is checked against.
 
 What this module does *not* do, and the limitation is real
 ----------------------------------------------------------
-Expectation propagation is not here, and on binary classification it is usually
-the more accurate approximation -- so what ``experiments/laplace.py`` measures
-is the cost of *Laplace*, not the cost of approximate inference. Nothing here
+Expectation propagation is in :mod:`gp.ep`, and ``experiments/ep.py`` runs it
+against the same oracle: it is far closer on the predictive probabilities, but
+at large prior amplitude most of the evidence error measured here is still
+there under EP, so that part is not specific to Laplace. Nothing here
 is sparse either: every call factorizes an ``n x n`` matrix, so the Titsias
 machinery of Sec. 9 and this module do not yet meet.
 
