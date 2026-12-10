@@ -61,7 +61,7 @@ derived in Sec. 2 and checked against central differences in the tests.
 | [`gp/optimize.py`](gp/optimize.py) | Adam on the (negative) log evidence, with a callback for path logging, plus **multi-start ML-II** (the evidence is multimodal, §9) |
 | [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space: the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
 | [`gp/laplace.py`](gp/laplace.py) | **Non-Gaussian likelihoods** via the Laplace approximation (R&W Alg. 3.1/3.2): Bernoulli-logit, Poisson-log and a Gaussian control, a damped Newton solve that factorizes $B = I + W^{1/2}KW^{1/2}$ rather than $K$, the approximate log evidence, and predictive probabilities averaged over the latent by Gauss-Hermite quadrature, and the evidence gradient with its implicit $d\hat f/d\theta$ term (R&W Alg. 5.1) so ML-II is gradient ascent rather than a grid (§16) |
-| [`gp/ep.py`](gp/ep.py) | **Expectation propagation** (R&W Alg. 3.5/3.6) for the same likelihoods: sequential moment-matching site updates, tilted moments by a trapezoid rule on a window derived from log-concavity (checked against the probit closed form), the EP evidence in a form that never divides by a site precision (theory §10.7), and predictions. Exact on the Gaussian control through the quadrature, no special case (§17) |
+| [`gp/ep.py`](gp/ep.py) | **Expectation propagation** (R&W Alg. 3.5/3.6) for the same likelihoods: sequential moment-matching site updates, tilted moments by a trapezoid rule on a window derived from log-concavity (checked against the probit closed form), the EP evidence in a form that never divides by a site precision (theory §10.7), predictions, and the evidence gradient at the fixed point (R&W (5.27), theory §10.8) with ML-II by gradient ascent on it. Exact on the Gaussian control through the quadrature, no special case (§17) |
 | [`gp/svgp.py`](gp/svgp.py) | The **uncollapsed** sparse bound (Hensman et al. 2013): $q(u)=\mathcal N(m,S)$ in whitened coordinates, an unbiased minibatch estimate of the bound, and **natural-gradient** steps on minibatches. Hyperparameters and $Z$ are held fixed; at the optimal $q(u)$ the bound and the predictions equal the collapsed SGPR's exactly, which is what the tests check. `store=False` forms each batch's columns of $A$ on demand, so a fit holds $O(bM)$ of $A$ instead of $O(nM)$ |
 | [`gp/nn.py`](gp/nn.py) | A finite-width one-hidden-layer ReLU network with **hand-written backprop**, the empirical object the NTK theory predicts |
 | [`gp/ntk.py`](gp/ntk.py) | Arc-cosine kernels $\kappa_0,\kappa_1$ (Cho & Saul 2009), the NNGP and NTK of that network, and the **closed-form linearized-GD trajectory** as a geometric series |
@@ -1326,10 +1326,23 @@ less. The probability errors at $n \ge 24$ are scored against the prior
 oracle, whose own sd there (0.005) is larger than EP's error, so those two EP
 cells say "below the oracle's resolution" and nothing finer.
 
-**What this does not do.** No gradient of $\log Z_{EP}$, so no ML-II through
-EP: the gradient exists in closed form at a fixed point (R&W §5.5.2) and is not
-implemented. Nothing sparse. The sweeps are one dataset per cell, so how the
-EP shortfall depends on the labels, not just on $s^2$ and $n$, is not measured.
+**The evidence gradient.** `EPGP.log_evidence_grad` returns
+$\partial\log Z_{EP}/\partial\theta$ and `gp.ep.maximize_evidence` runs Adam
+on it. At a fixed point of EP the derivative through the sites vanishes, so
+the gradient is the two terms of a Gaussian marginal likelihood with the sites
+standing in for the data (R&W (5.27), theory §10.8): no implicit term and no
+third derivative, unlike Laplace's in §16. It is only the gradient once EP has
+converged, and `tests/test_ep.py` measures both sides of that: at `fit`'s
+default tolerance it agrees with central differences of full refits to 7.9e-8
+of the gradient's size or better over eight likelihood and kernel pairs, and
+stopped after two sweeps the same formula is off by 1.3e-2. Under a Gaussian
+likelihood it reproduces `GPRegressor.lml_and_grad`.
+
+**What this does not do.** The gradient is implemented and tested, but no
+experiment here compares where ML-II through EP lands with where ML-II through
+Laplace does. Nothing sparse. The sweeps are one dataset per
+cell, so how the EP shortfall depends on the labels, not just on $s^2$ and
+$n$, is not measured.
 
 ## Reproduce
 
@@ -1370,7 +1383,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 560 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 574 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)

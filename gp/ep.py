@@ -58,11 +58,19 @@ posterior. So :class:`EPGP` with :class:`gp.laplace.GaussianLikelihood` must
 reproduce :class:`gp.gp.GPRegressor`, and it does so *through the quadrature*,
 since there is no special case for that likelihood. The tests hold it to that.
 
-What this module does not do: no gradient of ``log Z_EP`` with respect to the
-hyperparameters (it exists in closed form at a fixed point, R&W §5.5.2, and is
-not implemented), and nothing sparse. It is here to answer one question that
-``experiments/laplace.py`` left open: how much of Laplace's error is the cost of
-approximate inference, and how much is the cost of *Laplace*.
+**The gradient.** :meth:`EPGP.log_evidence_grad` returns ``d log Z_EP / d
+theta`` for the kernel hyperparameters, and :func:`maximize_evidence` runs
+ML-II on it. At a fixed point the gradient is two terms with the sites held
+still (R&W (5.27), theory §10.8), which is shorter than Laplace's, whose mode
+moves with theta and drags a third derivative of the likelihood in. The catch
+is the words "at a fixed point": the formula is the gradient of ``log Z_EP``
+only as far as EP has converged, and the tests measure that.
+
+What this module does not do: nothing sparse, and no gradient with respect to
+a likelihood parameter (none of the likelihoods here has a free one). It was
+written to answer one question that ``experiments/laplace.py`` left open: how
+much of Laplace's error is the cost of approximate inference, and how much is
+the cost of *Laplace*.
 
 References: Minka (2001), *Expectation Propagation for approximate Bayesian
 inference*; Rasmussen & Williams, *Gaussian Processes for Machine Learning*,
@@ -76,8 +84,9 @@ import numpy as np
 
 from .laplace import Likelihood
 from .linalg import cho_solve, solve_lower
+from .optimize import adam_maximize
 
-__all__ = ["EPGP", "EPFit", "tilted_moments"]
+__all__ = ["EPGP", "EPFit", "tilted_moments", "maximize_evidence"]
 
 
 # ---------------------------------------------------------------------------
@@ -338,3 +347,104 @@ class EPGP:
         """``log Z_EP``. Not a bound in either direction."""
         assert self._fitted, "call fit() first"
         return self.fit_.log_ml
+
+    def log_evidence_grad(self) -> "tuple[float, np.ndarray]":
+        """``log Z_EP`` and its gradient w.r.t. the kernel's ``theta``.
+
+        Returns ``(log_ml, grad)`` with ``grad`` in the kernel's ``theta``
+        order (log-space, free parameters only), the same contract as
+        :meth:`gp.laplace.LaplaceGP.log_evidence_grad`.
+
+        The derivation (theory §10.8; R&W §5.5.2). ``log Z_EP`` depends on
+        theta directly through ``K`` and indirectly through every site
+        parameter, since the sites are refit when ``K`` changes. At a fixed
+        point of EP the indirect part is zero: ``log Z_EP`` is stationary in
+        the site parameters there. What is left is the
+        derivative of a Gaussian log marginal likelihood with the sites
+        standing in for the data,
+
+            d log Z_EP / d theta_j = 1/2 b^T C_j b - 1/2 tr(R C_j),
+
+        with ``C_j = dK/dtheta_j``, ``R = (K + S~^-1)^-1 = S~^(1/2) B^-1
+        S~^(1/2)`` and ``b = (K + S~^-1)^-1 mu~ = nu~ - R K nu~``. Both are
+        written so nothing divides by a site precision, for the same reason
+        the evidence is.
+
+        Compared with Laplace's gradient there is no implicit term and no
+        third derivative of the likelihood. The price is that the formula is
+        exact only at the fixed point: stopped ``delta`` short in the site
+        parameters, it is off by ``O(delta)``. ``fit``'s default tolerance
+        leaves that below 1e-6 in the cases ``tests/test_ep.py`` runs, and the
+        same tests show the error appearing when EP is stopped after two
+        sweeps.
+
+        Examples
+        --------
+        With a Gaussian likelihood EP is exact, so this must reproduce
+        ``GPRegressor.lml_and_grad``:
+
+        >>> import numpy as np
+        >>> from gp.gp import GPRegressor
+        >>> from gp.kernels import RBF
+        >>> from gp.laplace import GaussianLikelihood
+        >>> rng = np.random.default_rng(0)
+        >>> X = rng.normal(size=(12, 1))
+        >>> y = np.sin(3 * X[:, 0]) + 0.1 * rng.normal(size=12)
+        >>> m = EPGP(RBF(s2=1.3, l=0.7), GaussianLikelihood(0.05)).fit(X, y)
+        >>> v, g = m.log_evidence_grad()
+        >>> exact = GPRegressor(RBF(s2=1.3, l=0.7), noise_var=0.05)
+        >>> ve, ge = exact.lml_and_grad(X, y)
+        >>> bool(abs(v - ve) < 1e-8), bool(np.allclose(g, ge[:2], atol=1e-7))
+        (True, True)
+        """
+        assert self._fitted, "call fit() first"
+        fit = self.fit_
+        n = self.X.shape[0]
+        sq = np.sqrt(fit.tau)
+        # R = sqrt(S) B^-1 sqrt(S), symmetrized: the two triangular solves are
+        # not exact transposes in floating point.
+        R = sq[:, None] * cho_solve(fit.L, np.diag(sq))
+        R = 0.5 * (R + R.T)
+        b = fit.nu - R @ (self.K @ fit.nu)
+        grads = []
+        for dK in self.kernel.grads(self.X):
+            # the jitter scales with K, so it moves with theta too; this is
+            # the derivative of the matrix the fit used.
+            C = dK + np.eye(n) * (self.jitter * float(np.mean(np.diag(dK))))
+            grads.append(0.5 * float(b @ C @ b) - 0.5 * float(np.sum(R * C)))
+        return fit.log_ml, np.array(grads)
+
+
+# ---------------------------------------------------------------------------
+# Hyperparameters
+# ---------------------------------------------------------------------------
+def maximize_evidence(kernel, likelihood, X, y, lr: float = 0.05,
+                      steps: int = 200, jitter: float = EPGP.JITTER,
+                      callback=None):
+    """ML-II on ``log Z_EP``, by gradient ascent.
+
+    Returns ``(fitted_model, history)``; ``kernel`` is left at the best
+    hyperparameters found. The EP counterpart of
+    :func:`gp.laplace.maximize_evidence`, with the same two inherited caveats:
+    the surface can be multimodal, so one ascent finds one basin, and the
+    objective is an approximate evidence, so its optimum is the optimum of the
+    approximation.
+
+    Every step refits EP from zero sites. A step where EP fails (a cavity
+    precision that is not positive, a Cholesky that breaks) returns a hugely
+    negative value and a zero gradient, so it is wasted and never selected.
+    """
+    theta0 = np.asarray(kernel.theta, dtype=float).copy()
+
+    def value_and_grad(theta):
+        kernel.theta = theta
+        try:
+            return EPGP(kernel, likelihood, jitter).fit(X, y).log_evidence_grad()
+        except (np.linalg.LinAlgError, ValueError, FloatingPointError):
+            return -1e300, np.zeros_like(theta)
+
+    best, history = adam_maximize(
+        value_and_grad, theta0, lr=lr, steps=steps, callback=callback
+    )
+    kernel.theta = best
+    return EPGP(kernel, likelihood, jitter).fit(X, y), history

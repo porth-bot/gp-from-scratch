@@ -1669,6 +1669,43 @@ spacing is set by the narrower of the cavity scale and $(-g'')^{-1/2}$ at the
 peak. The tests check it against the probit link's closed-form moments, at a
 cavity variance of 64 where the factor is nearly a step.
 
+### 10.8 The gradient of the EP evidence
+
+$\log Z_{EP}$ depends on a kernel hyperparameter $\theta_j$ in two ways:
+directly through $K$, and through every site parameter, since the sites are
+refit when $K$ changes. At a fixed point of EP the second dependence
+contributes nothing, because $\log Z_{EP}$ is stationary there with respect to
+the site parameters (R&W §5.5.2). So the sites can be held still,
+and with them fixed the only $K$-dependent factor is the Gaussian integral
+$\int \mathcal N(f\mid 0, K)\prod_i \mathcal N(f_i\mid\tilde\mu_i,\tilde\sigma_i^2)\,df
+= \mathcal N(\tilde\mu \mid 0, K + \tilde S^{-1})$. Its log has the derivative
+of §2's marginal likelihood with $\tilde\mu$ for $y$ and $\tilde S^{-1}$ for
+the noise:
+
+$$\frac{\partial \log Z_{EP}}{\partial\theta_j}
+= \tfrac12\, b^\top \frac{\partial K}{\partial\theta_j}\, b
+- \tfrac12 \operatorname{tr}\Big(R\,\frac{\partial K}{\partial\theta_j}\Big),
+\qquad R = (K + \tilde S^{-1})^{-1},\quad b = R\,\tilde\mu. \tag{10.8}$$
+
+Neither is computed as written, since $\tilde S^{-1}$ and $\tilde\mu =
+\tilde\nu/\tilde\tau$ divide by a site precision that can be zero. Instead
+$R = \tilde S^{1/2}B^{-1}\tilde S^{1/2}$ from the Cholesky factor already in
+hand, and
+
+$$b = (K + \tilde S^{-1})^{-1}\tilde S^{-1}\tilde\nu
+= (\tilde S K + I)^{-1}\tilde\nu = \tilde\nu - R K \tilde\nu,$$
+
+using $(\tilde S K + I)^{-1} = I - (K + \tilde S^{-1})^{-1}K$.
+
+Compare §10.5: Laplace's mode is not a stationary point of its own evidence,
+so its gradient carries an implicit term and a third derivative of the
+likelihood. EP's does not. What EP pays instead is that (10.8) is the gradient
+only at the fixed point. `tests/test_ep.py` checks it three ways: against
+central differences of full refits (agreement to 7.9e-8 of the gradient's size
+or better at the default tolerance), against `GPRegressor.lml_and_grad` under
+a Gaussian likelihood, and stopped after two sweeps, where the same formula is
+off by 1.3e-2.
+
 ---
 
 ## 11. Exercises

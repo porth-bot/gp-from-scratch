@@ -14,6 +14,10 @@ is to pin it where the exact answer is known:
    ``s2 = 64``, where Laplace is off by about 0.3. That is the case the
    experiment's oracle cannot reach exactly, done exactly.
 5. **The fixed point**: every marginal of q matches its own tilted moments.
+6. **The evidence gradient** against central differences of refits, against
+   ``GPRegressor``'s exact gradient under a Gaussian likelihood, and against
+   itself stopped two sweeps in, where the fixed-point formula is no longer
+   the gradient and the test shows by how much.
 """
 
 import math
@@ -25,9 +29,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from gp.ep import EPGP, tilted_moments  # noqa: E402
+from gp.ep import EPGP, maximize_evidence, tilted_moments  # noqa: E402
 from gp.gp import GPRegressor  # noqa: E402
-from gp.kernels import RBF  # noqa: E402
+from gp.kernels import RBF, Matern, RationalQuadratic  # noqa: E402
 from gp.laplace import (Bernoulli, GaussianLikelihood, LaplaceGP,  # noqa: E402
                         Likelihood, Poisson)
 
@@ -181,3 +185,154 @@ def test_targets_are_validated():
         EPGP(RBF(), Bernoulli()).fit(np.zeros((3, 1)), np.array([0, 1, 2]))
     with pytest.raises(ValueError):
         EPGP(RBF(), Bernoulli()).fit(np.zeros((3, 1)), np.array([0, 1]))
+
+
+# ---------------------------------------------------------------------------
+# The evidence gradient
+# ---------------------------------------------------------------------------
+def _grad_data(n=14, seed=11):
+    rng = np.random.default_rng(seed)
+    X = np.sort(rng.uniform(-3, 3, n)).reshape(-1, 1)
+    f = np.sin(1.3 * X.ravel())
+    return X, {
+        "bernoulli": (Bernoulli(), np.sign(f + 0.4 * rng.normal(size=n))),
+        "poisson": (Poisson(), rng.poisson(np.exp(0.8 * f + 0.5)).astype(float)),
+        "gaussian": (GaussianLikelihood(0.04), f + 0.2 * rng.normal(size=n)),
+    }
+
+
+GRAD_KERNELS = [
+    ("rbf", lambda: RBF(s2=1.2, l=0.9)),
+    ("matern32", lambda: Matern(nu=1.5, s2=4.0, l=1.2)),
+    ("rq", lambda: RationalQuadratic(s2=1.3, l=1.0, alpha=2.0)),
+    ("sum", lambda: RBF(s2=0.8, l=0.5) + Matern(nu=1.5, s2=0.6, l=1.5)),
+]
+
+
+def _fd_grad(factory, lik, X, y, eps=1e-4):
+    """Central differences of ``log Z_EP`` over full refits, EP run tight.
+
+    ``log Z_EP`` is stationary in the sites at the fixed point, so a refit
+    stopped ``delta`` short is off by ``delta^2``; at ``tol=1e-13`` that noise
+    divided by ``2 eps`` is far below the bound used here.
+    """
+    theta0 = np.array(factory().theta, dtype=float)
+    out = []
+    for i in range(len(theta0)):
+        vals = []
+        for sign in (1.0, -1.0):
+            k = factory()
+            t = theta0.copy()
+            t[i] += sign * eps
+            k.theta = t
+            vals.append(EPGP(k, lik).fit(X, y, tol=1e-13, max_sweeps=2000)
+                        .log_marginal_likelihood())
+        out.append((vals[0] - vals[1]) / (2 * eps))
+    return np.array(out)
+
+
+def _mismatch(analytic, numeric):
+    """Largest disagreement relative to the gradient's size (floor 1), the
+    measure ``tests/test_laplace.py`` uses and for the reason given there."""
+    scale = max(float(np.max(np.abs(numeric))), 1.0)
+    return float(np.max(np.abs(np.asarray(analytic) - numeric))) / scale
+
+
+# Worst of the eight cells below at fit()'s default tolerance: 7.9e-8.
+EP_FD_TOL = 2e-6
+
+
+@pytest.mark.parametrize("lik_name", ["bernoulli", "poisson"])
+@pytest.mark.parametrize("kernel_name,factory", GRAD_KERNELS)
+def test_evidence_gradient_matches_finite_differences(lik_name, kernel_name,
+                                                      factory):
+    X, targets = _grad_data()
+    lik, y = targets[lik_name]
+    value, analytic = EPGP(factory(), lik).fit(X, y).log_evidence_grad()
+    assert analytic.shape == factory().theta.shape
+    assert _mismatch(analytic, _fd_grad(factory, lik, X, y)) < EP_FD_TOL
+    assert value == EPGP(factory(), lik).fit(X, y).log_marginal_likelihood()
+
+
+def test_evidence_gradient_equals_the_exact_gp_gradient_under_a_gaussian():
+    """EP is exact here, so both terms are checked against code that shares
+    nothing with them: ``GPRegressor`` factorizes ``K + noise`` directly."""
+    X, targets = _grad_data()
+    lik, y = targets["gaussian"]
+    for name, factory in GRAD_KERNELS:
+        value, grad = EPGP(factory(), lik).fit(X, y).log_evidence_grad()
+        v_exact, g_exact = GPRegressor(
+            factory(), noise_var=lik.noise_var).lml_and_grad(X, y)
+        assert value == pytest.approx(v_exact, abs=1e-8), name
+        np.testing.assert_allclose(grad, g_exact[:len(grad)], atol=1e-7)
+
+
+def test_the_gradient_formula_is_only_the_gradient_at_the_fixed_point():
+    """The two-term formula drops the derivative through the sites, which is
+    zero only once EP has converged. Stopped after two sweeps it is a
+    plausible vector that is off in the second digit; converged, it is right.
+    This is the test that would notice a ``fit`` that stops too early."""
+    X, targets = _grad_data()
+    lik, y = targets["poisson"]
+    factory = GRAD_KERNELS[1][1]
+    numeric = _fd_grad(factory, lik, X, y)
+    early = EPGP(factory(), lik).fit(X, y, max_sweeps=2)
+    done = EPGP(factory(), lik).fit(X, y)
+    assert early.fit_.n_sweeps == 2 < done.fit_.n_sweeps
+    assert _mismatch(early.log_evidence_grad()[1], numeric) > 1000 * EP_FD_TOL
+    assert _mismatch(done.log_evidence_grad()[1], numeric) < EP_FD_TOL
+
+
+def test_fixed_parameters_are_absent_from_the_ep_gradient():
+    X, targets = _grad_data()
+    lik, y = targets["bernoulli"]
+    factory = lambda: RBF(s2=2.0, l=1.0, fixed=["s2"])  # noqa: E731
+    _, grad = EPGP(factory(), lik).fit(X, y).log_evidence_grad()
+    assert grad.shape == (1,)
+    assert _mismatch(grad, _fd_grad(factory, lik, X, y)) < EP_FD_TOL
+
+
+def test_gradient_ascent_on_the_ep_evidence_beats_a_grid():
+    """The grid's argmax is a lower bound on what ascent can reach."""
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(30, 1))
+    f = 1.8 * np.sin(2.2 * X[:, 0])
+    y = (rng.uniform(size=30) < 1 / (1 + np.exp(-f))).astype(float)
+    grid_best = max(
+        EPGP(RBF(s2=s2, l=l), Bernoulli()).fit(X, y).log_marginal_likelihood()
+        for s2 in np.exp(np.linspace(np.log(0.2), np.log(50.0), 9))
+        for l in np.exp(np.linspace(np.log(0.1), np.log(5.0), 9)))
+    kernel = RBF(s2=1.0, l=1.0)
+    model, history = maximize_evidence(kernel, Bernoulli(), X, y,
+                                       lr=0.08, steps=120)
+    assert model.log_marginal_likelihood() >= grid_best
+    assert history[-1] > history[0]
+    assert model.log_marginal_likelihood() == pytest.approx(max(history), abs=1e-9)
+    # and the gradient it climbed has shrunk by well over an order of
+    # magnitude from the start (0.015 against 0.64; Adam at a fixed step
+    # count does not take it to zero)
+    start = EPGP(RBF(s2=1.0, l=1.0), Bernoulli()).fit(X, y).log_evidence_grad()[1]
+    end = model.log_evidence_grad()[1]
+    assert np.max(np.abs(end)) < 0.05 * np.max(np.abs(start))
+
+
+def test_maximize_evidence_survives_a_fit_that_fails():
+    """A step where EP raises is wasted, not fatal, and is never the best."""
+    class Brittle(Bernoulli):
+        fits = 0
+
+        def check_targets(self, y):          # called once per fit
+            Brittle.fits += 1
+            # one failure mid-run, and the last two steps: with those failing
+            # the last iterate is not the best, so returning it would show
+            if Brittle.fits in (5, 19, 20):
+                raise FloatingPointError("injected")
+            return super().check_targets(y)
+
+    X = np.linspace(-2, 2, 8).reshape(-1, 1)
+    y = np.array([-1, -1, -1, 1, -1, 1, 1, 1.0])
+    model, history = maximize_evidence(RBF(s2=1.0, l=1.0), Brittle(), X, y,
+                                       lr=0.1, steps=20)
+    assert history.count(-1e300) == 3
+    assert model.log_marginal_likelihood() == pytest.approx(
+        max(history), abs=1e-9)
