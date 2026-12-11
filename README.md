@@ -1188,8 +1188,10 @@ the grid finds the real one at $s^2 = 245$. Panels (e) and (f):
 The amplitude moves **118×** while the lengthscale does not move at all, which is
 the sensible reading of what $s^2$ means for a classifier: it is how far the
 latent is allowed to run, i.e. how confident the labels are permitted to be.
-With perfectly separable labels the evidence keeps paying for a larger amplitude
-for two and a half decades before the prior's own volume penalty catches up.
+With perfectly separable labels Laplace's evidence keeps paying for a larger
+amplitude for two and a half decades and then turns over. The turn is the
+approximation's and not the evidence's: §17 measures the true evidence along
+this axis and finds it still rising at $s^2 = 4096$.
 
 **The evidence gradient, and what it is actually worth.** The grid is no longer
 the only option: `LaplaceGP.log_evidence_grad` implements
@@ -1338,11 +1340,65 @@ of the gradient's size or better over eight likelihood and kernel pairs, and
 stopped after two sweeps the same formula is off by 1.3e-2. Under a Gaussian
 likelihood it reproduces `GPRegressor.lml_and_grad`.
 
-**What this does not do.** The gradient is implemented and tested, but no
-experiment here compares where ML-II through EP lands with where ML-II through
-Laplace does. Nothing sparse. The sweeps are one dataset per
-cell, so how the EP shortfall depends on the labels, not just on $s^2$ and
-$n$, is not measured.
+**ML-II through each approximation.** Both gradients exist now, so the
+comparison §16 could not make is run on §16's two $n = 24$ datasets. With 15%
+of the labels flipped the evidence has an interior optimum, each method climbs
+its own evidence from $(s^2, \ell) = (1, 1)$ for 250 Adam steps, and the second
+oracle then estimates the true evidence at both landing points:
+
+| ascent on | $s^2$ | $\ell$ | Laplace $\log \hat Z$ there | EP $\log Z_{EP}$ there | oracle $\log Z$ there | oracle's sd |
+|---|---|---|---|---|---|---|
+| Laplace's evidence | 2.481 | 0.762 | −14.7513 | −14.6259 | −14.6113 | 0.0014 |
+| EP's evidence | 2.911 | 0.713 | −14.7632 | −14.6154 | −14.5974 | 0.0015 |
+
+Both runs are converged (twice the steps moves neither optimum in the fourth
+digit). EP asks for 17% more amplitude and a 6% shorter lengthscale, and the
+true evidence at its optimum is 0.014 nats higher than at Laplace's,
+6.6 times the oracle's sd on that difference. That is a small gain: the two
+fitted classifiers' probabilities differ by at most 0.039 anywhere on
+$[-3, 3]$. With an interior optimum, which approximation does the ML-II hardly
+matters here.
+
+**With separable labels it matters, because one of the two optima is not
+real.** §16's grid put Laplace's optimum at $s^2 = 245$. Along the slice
+$\ell = 0.8$, from $s^2 = 1$ to $4096$:
+
+<p align="center"><img src="figures/ep_ml2.png" width="760"></p>
+
+| $s^2$ | 16 | 64 | 256 | 1024 | 4096 |
+|---|---|---|---|---|---|
+| Laplace $\log \hat Z$ | −8.7359 | −8.1053 | −7.9372 | −8.1290 | −8.5111 |
+| EP $\log Z_{EP}$ | −8.5778 | −7.9297 | −7.7157 | −7.6568 | −7.6419 |
+| oracle $\log Z$ | −8.4621 | −7.6949 | −7.3779 | −7.2590 | −7.2189 |
+| oracle's sd | 0.0015 | 0.0018 | 0.0028 | 0.0060 | 0.0116 |
+
+Laplace's evidence peaks at $s^2 = 256$ and then falls 0.57 nats by 4096. The
+true evidence does not peak: over the same stretch the oracle rises 0.16 nats
+and never falls at any of the 13 amplitudes, and EP's evidence rises at every
+one of them too. There is an independent check on where the oracle is heading.
+As $s^2 \to \infty$ the logistic likelihood becomes a step, so the evidence
+tends to the prior probability of the observed sign pattern, which no
+amplitude changes. Counting prior draws gives −7.210 (sd 0.004 over three
+seeds of four million draws), and the oracle's last point is 0.009 below it,
+inside its own sd of 0.012. So the evidence on separable labels climbs to a
+plateau, and the interior optimum at 245 belongs to the Laplace approximation.
+Maximising over $\ell$ on a 33-point grid at each amplitude does not rescue
+it: Laplace's profile still peaks at 256 and sits 0.06 to 0.09 nats lower at
+every larger amplitude, and EP's profile still rises at every step.
+
+EP gets the shape right and the level wrong. Its shortfall against the oracle
+grows from 0.006 nats at $s^2 = 1$ to 0.42 at 4096, where Laplace's is 1.29,
+and it flattens out 0.43 nats under the limit. This also explains what a first
+attempt at this comparison ran into: an Adam ascent on EP's evidence with
+separable labels was still climbing at $s^2 = 533$ after 250 steps. It was not
+slow, there is no optimum for it to reach.
+
+**What this does not do.** The separable comparison stops at $s^2 = 4096$:
+every EP fit up to there converges in 21 sweeps or fewer, and beyond it some
+need thousands, so those points were left out instead of plotted unconverged.
+Both ML-II comparisons are one dataset and one kernel family each. Nothing
+sparse. The sweeps are one dataset per cell, so how the EP shortfall depends
+on the labels, not just on $s^2$ and $n$, is not measured.
 
 ## Reproduce
 
@@ -1360,7 +1416,7 @@ CI goes on testing against current releases on 3.9 and 3.12.
 
 **How exact is it? The script tells you, rather than this paragraph asking to
 be believed.** Rerunning the whole suite in that pinned environment regenerates
-18 of the 22 committed PNGs byte-for-byte: every experiment is seeded and
+19 of the 23 committed PNGs byte-for-byte: every experiment is seeded and
 NumPy's bit generators are stable across versions, so the datasets, the ML-II
 fits, and the tables are identical. The four that differ are
 `sklearn_parity.png`, `rff.png`, `rff_vs_sparse.png` and `cost_scaling.png`,
@@ -1383,7 +1439,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 574 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 578 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1403,7 +1459,7 @@ python rff_vs_sparse.py         # ~40 s (features vs inducing points, same gap)
 python cost_scaling.py          # ~60 s (time, memory, exponents; --max-n 8000 skips the top)
 python sparse2d.py              # ~12 min (sparse GPs one dimension up; the longest single step)
 python laplace.py               # ~133 s (Laplace vs an oracle; + ML-II by gradient vs grid)
-python ep.py                    # ~30 s (EP vs Laplace vs two oracles)
+python ep.py                    # ~75 s (EP vs Laplace vs two oracles, ML-II through each)
 ```
 
 Figures land in `figures/`. Every table above is printed by the scripts, and

@@ -2418,7 +2418,17 @@ def _sec17():
 def _sec17_tables():
     body = _sec17()
     amp, rest = body.split("**And unlike Laplace's", 1)
-    return amp, rest
+    return amp, rest.split(_ML2_MARK, 1)[0]
+
+
+_ML2_MARK = "**ML-II through each approximation.**"
+
+
+def _sec17_ml2():
+    """The ML-II half of §17, split into its flipped and separable parts."""
+    body = _sec17().split(_ML2_MARK, 1)[1].split("**What this does not do.**", 1)[0]
+    flipped, sep = body.split("**With separable labels it matters", 1)
+    return flipped, sep
 
 
 def test_section_17_gaussian_control_is_exact():
@@ -2536,6 +2546,122 @@ def test_section_17_size_table_and_prose():
     # EP's evidence error is the smaller one in every cell of both sweeps
     assert all(abs(r["ep_log_Z_err"]) < abs(r["laplace_log_Z_err"])
                for r in log("ep")["amplitude"] + rows)
+
+
+def test_section_17_ml2_flipped_table_and_prose():
+    f = log("ep")["ml2"]["flipped"]
+    text, _ = _sec17_ml2()
+    assert f["n"] == 24 and f["flip"] == 0.15 and f["steps"] == 250
+    assert f["start"] == [1.0, 1.0]
+    assert "$n = 24$" in text and "15%" in text and "250 Adam steps" in text
+    for label, arm in (("Laplace's evidence", "laplace"), ("EP's evidence", "ep")):
+        row = cells(text, label)
+        for key, cell in zip(("s2", "l", "laplace_log_ml", "ep_log_ml", "t_log_Z",
+                              "t_log_Z_sd"), row[1:]):
+            assert_rounds_to(f[arm][key], cell, f"Sec. 17 ML-II flipped {arm} {key}")
+        # "twice the steps moves neither optimum in the fourth digit"
+        for a, b in zip((f[arm]["s2"], f[arm]["l"]), f[arm]["theta_2x"]):
+            assert abs(a - b) < 5e-4 * abs(a)
+        assert f[arm]["grad_norm"] < 1e-5
+    lap, ep = f["laplace"], f["ep"]
+    # each ascent did land on the higher point of its own surface
+    assert lap["laplace_log_ml"] > ep["laplace_log_ml"]
+    assert ep["ep_log_ml"] > lap["ep_log_ml"]
+    assert_rounds_to(100 * (ep["s2"] / lap["s2"] - 1), "17", "EP amplitude excess")
+    assert_rounds_to(100 * (1 - ep["l"] / lap["l"]), "6", "EP lengthscale deficit")
+    assert "17% more amplitude and a 6% shorter" in text
+    gain = ep["t_log_Z"] - lap["t_log_Z"]
+    assert gain == f["oracle_gain_ep_over_laplace"]
+    assert_rounds_to(gain, quoted(text, r"is (0\.\d+) nats higher"), "oracle gain")
+    sd = math.hypot(ep["t_log_Z_sd"], lap["t_log_Z_sd"])
+    assert_rounds_to(gain / sd, quoted(text, r"\n(\d\.\d) times the oracle's sd"),
+                     "oracle gain in sds")
+    assert_rounds_to(f["max_prob_diff"], quoted(text, r"differ by at most (0\.\d+)"),
+                     "max probability difference")
+
+
+def test_section_17_ml2_separable_table():
+    s = log("ep")["ml2"]["separable"]
+    _, text = _sec17_ml2()
+    # the grid is a geomspace, so 64 is stored as 64.00000000000001
+    by = {float(round(r["s2"])): r for r in s["rows"]}
+    assert all(abs(r["s2"] - round(r["s2"])) < 1e-9 for r in s["rows"])
+    shown = [float(h) for h in cells(text, "$s^2$")[1:]]
+    assert shown == [16.0, 64.0, 256.0, 1024.0, 4096.0] and set(shown) <= set(by)
+    for label, key in ((r"Laplace $\log \hat Z$", "laplace"),
+                       (r"EP $\log Z_{EP}$", "ep"),
+                       (r"oracle $\log Z$", "t_log_Z"),
+                       ("oracle's sd", "t_log_Z_sd")):
+        printed = cells(text, label)[1:]
+        assert len(printed) == len(shown), label
+        for s2, cell in zip(shown, printed):
+            assert_rounds_to(by[s2][key], cell, f"Sec. 17 separable {label} s2={s2}")
+    assert s["n"] == 24 and s["l0"] == 0.8 and "$\\ell = 0.8$" in text
+    assert s["rows"][0]["s2"] == 1.0 and round(s["rows"][-1]["s2"], 9) == 4096.0
+    assert "from $s^2 = 1$ to $4096$" in text
+
+
+def test_section_17_ml2_separable_prose():
+    s = log("ep")["ml2"]["separable"]
+    _, text = _sec17_ml2()
+    rows = s["rows"]
+    assert int(quoted(text, r"any of the (\d+) amplitudes")) == len(rows)
+    lap = [r["laplace"] for r in rows]
+    ep = [r["ep"] for r in rows]
+    orc = [r["t_log_Z"] for r in rows]
+    peak = int(np.argmax(lap))
+    # Laplace peaks in the interior, at 256, and falls from there
+    assert round(rows[peak]["s2"], 9) == 256.0 and 0 < peak < len(rows) - 1
+    assert all(b < a for a, b in zip(lap[peak:], lap[peak + 1:]))
+    assert_rounds_to(lap[peak] - lap[-1], quoted(text, r"then falls (0\.\d+) nats"),
+                     "Laplace fall after its peak")
+    # the oracle and EP never fall
+    assert all(b > a for a, b in zip(orc, orc[1:]))
+    assert all(b > a for a, b in zip(ep, ep[1:]))
+    assert_rounds_to(orc[-1] - orc[peak], quoted(text, r"oracle rises (0\.\d+) nats"),
+                     "oracle rise over the same stretch")
+    # the limit, counted from prior draws
+    lim = s["limit"]
+    assert lim["l"] == s["l0"] and len(lim["hits"]) == 3
+    assert "three\nseeds of four million draws" in text
+    assert_rounds_to(lim["log_p"], "-" + quoted(text, r"gives −(7\.\d+) \(sd"),
+                     "sign-pattern limit")
+    assert_rounds_to(lim["log_p_sd"], quoted(text, r"gives −7\.\d+ \(sd (0\.\d+)"),
+                     "sign-pattern limit sd")
+    gap = lim["log_p"] - orc[-1]
+    assert_rounds_to(gap, quoted(text, r"last point is (0\.\d+) below"), "oracle to limit")
+    assert_rounds_to(rows[-1]["t_log_Z_sd"],
+                     quoted(text, r"inside its own sd of (0\.\d+)"), "last oracle sd")
+    assert 0 < gap < rows[-1]["t_log_Z_sd"]
+    # the profiles over l say the same thing
+    assert s["l_grid"][2] == 33 and "33-point grid" in text
+    lp = [r["laplace_profile"] for r in rows]
+    epp = [r["ep_profile"] for r in rows]
+    assert int(np.argmax(lp)) == peak
+    lo, hi = quoted(text, r"sits (0\.\d+) to (0\.\d+) nats lower")
+    drops = [lp[peak] - v for v in lp[peak + 1:]]
+    assert_rounds_to(min(drops), lo, "Laplace profile smallest drop")
+    assert_rounds_to(max(drops), hi, "Laplace profile largest drop")
+    assert all(b > a for a, b in zip(epp, epp[1:]))
+    # EP: right shape, wrong level
+    e_gap = [r["t_log_Z"] - r["ep"] for r in rows]
+    l_gap = [r["t_log_Z"] - r["laplace"] for r in rows]
+    a, b, c = quoted(
+        text, r"grows from (0\.\d+) nats at \$s\^2 = 1\$ to (0\.\d+) at 4096, "
+              r"where Laplace's is (\d\.\d+)")
+    assert_rounds_to(e_gap[0], a, "EP shortfall at s2=1")
+    assert_rounds_to(e_gap[-1], b, "EP shortfall at s2=4096")
+    assert_rounds_to(l_gap[-1], c, "Laplace shortfall at s2=4096")
+    assert all(y > x for x, y in zip(e_gap, e_gap[1:]))
+    assert_rounds_to(lim["log_p"] - ep[-1],
+                     quoted(text, r"flattens out (0\.\d+) nats under"), "EP under the limit")
+    # "What this does not do": every EP fit up to 4096 converged quickly
+    tail = _sec17().split("**What this does not do.**", 1)[1]
+    worst = max(max(r["ep_sweeps"], r["ep_profile_max_sweeps"]) for r in rows)
+    assert int(quoted(tail, r"converges in (\d+) sweeps or fewer")) == worst
+    assert max(r["ep_rel_residual"] for r in rows) < 1e-4
+    # §16 points here for the claim that the turn is Laplace's
+    assert "finds it still rising at $s^2 = 4096$" in section("16.")
 
 
 # -- the instrument's own coverage -------------------------------------------

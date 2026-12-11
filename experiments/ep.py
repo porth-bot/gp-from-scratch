@@ -8,7 +8,7 @@ runs it through Sec. 16's two sweeps on the same data, kernels, oracle seeds
 and sample counts, so every Laplace number here reproduces the one in
 logs/laplace.json and the EP column sits beside it.
 
-Four measurements.
+Five measurements.
 
 **1. The Gaussian control.** With a Gaussian likelihood EP is exact, so
 ``EPGP`` must reproduce ``GPRegressor``. ``gp/ep.py`` has no special case for
@@ -27,7 +27,15 @@ ways, so where they agree the number is not an artefact of either. Prior
 sampling's effective sample size falls to a few percent in these sweeps; this
 one stays at tens of percent.
 
-Outputs: figures/ep.png and logs/ep.json.
+**5. ML-II through each approximation.** With 15% of the labels flipped each
+method climbs its own evidence and the t oracle scores both landing points.
+With separable labels Sec. 16 found an interior optimum of Laplace's evidence
+near s2 = 245; here the evidence is traced against amplitude for Laplace, EP
+and the t oracle, with the s2 -> infinity limit (the prior mass of the sign
+pattern) counted directly as a check on the oracle. The true evidence and EP's
+rise all the way to s2 = 4096; only Laplace's turns over.
+
+Outputs: figures/ep.png, figures/ep_ml2.png and logs/ep.json.
 """
 
 import argparse
@@ -37,9 +45,11 @@ import numpy as np
 
 from common import save_results, savefig
 from gp.gp import GPRegressor
-from gp.ep import EPGP
+from gp.ep import EPGP, tilted_moments
+from gp.ep import maximize_evidence as ep_maximize
 from gp.kernels import RBF
 from gp.laplace import Bernoulli, GaussianLikelihood, LaplaceGP
+from gp.laplace import maximize_evidence as laplace_maximize
 from laplace import make_data, oracle_reliability
 
 
@@ -172,6 +182,200 @@ def size_sweep(sizes=(4, 8, 16, 24, 32), s2=4.0, l=1.0, seeds=(0, 1, 2, 3, 4),
     return rows
 
 
+# ---------------------------------------------------------------------------
+# 5. ML-II through each approximation
+# ---------------------------------------------------------------------------
+def relative_site_residual(model):
+    """``EPGP.site_residual`` in units of each marginal's own sd and variance.
+
+    The method reports an absolute mismatch, which reads as large once the
+    latent's variance is in the thousands. This is the same check, scale-free.
+    """
+    fit = model.fit_
+    d = np.diag(fit.Sigma)
+    tau_c = 1.0 / d - fit.tau
+    var_c = 1.0 / tau_c
+    mu_c = (fit.mu / d - fit.nu) * var_c
+    worst = 0.0
+    for i in range(len(model.y)):
+        _, m, v = tilted_moments(model.likelihood, model.y[i], mu_c[i], var_c[i])
+        worst = max(worst, abs(m - fit.mu[i]) / math.sqrt(d[i]), abs(v - d[i]) / d[i])
+    return worst
+
+
+def sign_pattern_limit(X, y, l, seeds=(0, 1, 2), n_samples=4_000_000,
+                       chunk=500_000):
+    """``log P(sign f(X) = y)`` under the prior: the evidence as ``s2 -> inf``.
+
+    With ``f = s g`` the logistic likelihood tends to the indicator that every
+    ``g_i`` has the sign of ``y_i``, so the evidence tends to the prior mass of
+    that sign pattern, which does not depend on the amplitude. Estimated by
+    counting prior draws, which shares nothing with either approximation or
+    with the t oracle. Returns the mean over seeds and the spread.
+    """
+    K = RBF(s2=1.0, l=l)(X, X)
+    L = np.linalg.cholesky(K + np.eye(len(y)) * EPGP.JITTER)
+    logs, hits_all = [], []
+    for seed in seeds:
+        rng = np.random.default_rng(2000 + seed)
+        hits = 0
+        for _ in range(n_samples // chunk):
+            F = L @ rng.standard_normal((len(y), chunk))
+            hits += int(np.all(F * y[:, None] > 0, axis=0).sum())
+        logs.append(math.log(hits / n_samples))
+        hits_all.append(hits)
+    return {"log_p": float(np.mean(logs)), "log_p_sd": float(np.std(logs, ddof=1)),
+            "hits": hits_all, "l": l}
+
+
+def ml2_flipped(n=24, flip=0.15, steps=250, lr=0.08, start=(1.0, 1.0),
+                t_samples=400_000, verbose=True):
+    """One ascent on each approximate evidence, scored by the t oracle.
+
+    Sec. 16's flipped-label data, where the evidence has an interior optimum.
+    Each method climbs its own evidence from the same start; at each landing
+    point the t oracle estimates the true evidence, so the two optima are
+    compared on the quantity both were standing in for. ``theta_2x`` is the
+    landing point of a run twice as long, which is the convergence check.
+    """
+    X, y = make_data(n, seed=3, flip=flip)
+    Xs = np.linspace(-3, 3, 61).reshape(-1, 1)
+    lik = Bernoulli()
+    out = {"n": n, "flip": flip, "steps": steps, "lr": lr, "start": list(start)}
+    probs = {}
+    for name, ascend, cls in (("laplace", laplace_maximize, LaplaceGP),
+                              ("ep", ep_maximize, EPGP)):
+        kernel = RBF(s2=start[0], l=start[1])
+        model, _ = ascend(kernel, lik, X, y, lr=lr, steps=steps)
+        theta = np.exp(kernel._theta).copy()
+        _, grad = model.log_evidence_grad()
+        k2 = RBF(s2=start[0], l=start[1])
+        ascend(k2, lik, X, y, lr=lr, steps=2 * steps)
+        ep_here = EPGP(RBF(s2=theta[0], l=theta[1]), lik).fit(X, y)
+        lap_here = LaplaceGP(RBF(s2=theta[0], l=theta[1]), lik).fit(X, y)
+        ref = posterior_t_oracle(ep_here, n_samples=t_samples)
+        probs[name] = model.predict_prob(Xs)[0]
+        out[name] = {
+            "s2": theta[0], "l": theta[1],
+            "theta_2x": np.exp(k2._theta).copy(),
+            "grad_norm": float(np.linalg.norm(grad)),
+            "laplace_log_ml": lap_here.log_marginal_likelihood(),
+            "ep_log_ml": ep_here.log_marginal_likelihood(),
+            "t_log_Z": ref["log_Z"], "t_log_Z_sd": ref["log_Z_sd"],
+            "t_ess_frac": ref["ess_frac"],
+        }
+        if verbose:
+            r = out[name]
+            print(f"   {name:7s} lands at s2={r['s2']:.4f} l={r['l']:.4f} "
+                  f"(|grad| {r['grad_norm']:.1e}; 2x steps: "
+                  f"{r['theta_2x'][0]:.4f}, {r['theta_2x'][1]:.4f})   there: "
+                  f"Laplace {r['laplace_log_ml']:.4f}  EP {r['ep_log_ml']:.4f}  "
+                  f"oracle {r['t_log_Z']:.4f} +-{r['t_log_Z_sd']:.4f}")
+    out["oracle_gain_ep_over_laplace"] = out["ep"]["t_log_Z"] - out["laplace"]["t_log_Z"]
+    out["max_prob_diff"] = float(np.max(np.abs(probs["ep"] - probs["laplace"])))
+    if verbose:
+        print(f"   true evidence at EP's optimum minus at Laplace's: "
+              f"{out['oracle_gain_ep_over_laplace']:+.4f} nats; the two fitted "
+              f"models' probabilities differ by at most {out['max_prob_diff']:.4f}")
+    return out
+
+
+def ml2_separable(n=24, s2_grid=None, l_grid=None, l0=0.8, t_samples=400_000,
+                  limit_samples=4_000_000, verbose=True):
+    """The evidence against amplitude on separable labels, three ways.
+
+    Sec. 16 found an interior optimum of Laplace's evidence near s2 = 245 on
+    this data. This asks whether the evidence has one. Along the slice
+    ``l = l0`` it records Laplace's evidence, EP's, and the t oracle's estimate
+    of the true one, and the last point of the curve is checked against the
+    ``s2 -> inf`` limit (:func:`sign_pattern_limit`). The two approximations
+    are also profiled over ``l`` at each amplitude, so the slice is not doing
+    the work.
+
+    The grid stops at 4096 on purpose: beyond it some EP fits need thousands
+    of sweeps, and a curve with unconverged points on it would not be EP's.
+    """
+    s2_grid = np.geomspace(1.0, 4096.0, 13) if s2_grid is None else s2_grid
+    l_grid = np.geomspace(0.4, 2.0, 33) if l_grid is None else l_grid
+    X, y = make_data(n, seed=3)
+    lik = Bernoulli()
+    rows = []
+    for s2 in s2_grid:
+        lap_l = [LaplaceGP(RBF(s2=s2, l=l), lik).fit(X, y).log_marginal_likelihood()
+                 for l in l_grid]
+        ep_fits = [EPGP(RBF(s2=s2, l=l), lik).fit(X, y) for l in l_grid]
+        ep_l = [m.log_marginal_likelihood() for m in ep_fits]
+        ep0 = EPGP(RBF(s2=s2, l=l0), lik).fit(X, y)
+        ref = posterior_t_oracle(ep0, n_samples=t_samples)
+        row = {
+            "s2": s2,
+            "laplace": LaplaceGP(RBF(s2=s2, l=l0), lik).fit(X, y).log_marginal_likelihood(),
+            "ep": ep0.log_marginal_likelihood(),
+            "t_log_Z": ref["log_Z"], "t_log_Z_sd": ref["log_Z_sd"],
+            "t_ess_frac": ref["ess_frac"],
+            "ep_sweeps": ep0.fit_.n_sweeps,
+            "ep_rel_residual": relative_site_residual(ep0),
+            "laplace_profile": float(np.max(lap_l)),
+            "laplace_profile_l": float(l_grid[int(np.argmax(lap_l))]),
+            "ep_profile": float(np.max(ep_l)),
+            "ep_profile_l": float(l_grid[int(np.argmax(ep_l))]),
+            "ep_profile_max_sweeps": max(m.fit_.n_sweeps for m in ep_fits),
+        }
+        rows.append(row)
+        if verbose:
+            print(f"   s2={s2:7.1f}  l={l0}: Laplace {row['laplace']:.4f}  EP "
+                  f"{row['ep']:.4f}  oracle {row['t_log_Z']:.4f} "
+                  f"+-{row['t_log_Z_sd']:.4f} (ESS {row['t_ess_frac']:.3f}, "
+                  f"sweeps {row['ep_sweeps']}, residual {row['ep_rel_residual']:.1e})"
+                  f"   over l: Laplace {row['laplace_profile']:.4f} at "
+                  f"{row['laplace_profile_l']:.3f}, EP {row['ep_profile']:.4f} at "
+                  f"{row['ep_profile_l']:.3f} (max sweeps "
+                  f"{row['ep_profile_max_sweeps']})")
+    limit = sign_pattern_limit(X, y, l0, n_samples=limit_samples)
+    if verbose:
+        print(f"   s2 -> inf at l={l0}: log P(sign pattern) = {limit['log_p']:.4f} "
+              f"+-{limit['log_p_sd']:.4f}")
+    return {"n": n, "l0": l0, "l_grid": [float(l_grid[0]), float(l_grid[-1]),
+                                         len(l_grid)],
+            "rows": rows, "limit": limit}
+
+
+def figure_ml2(sep, name="ep_ml2.png"):
+    import matplotlib.pyplot as plt
+
+    rows = sep["rows"]
+    s2 = [r["s2"] for r in rows]
+    fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.9))
+
+    ax = axes[0]
+    ax.plot(s2, [r["laplace"] for r in rows], "o-", color="C0", label="Laplace")
+    ax.plot(s2, [r["ep"] for r in rows], "s-", color="C1", label="EP")
+    ax.plot(s2, [r["t_log_Z"] for r in rows], "^-", color="0.2",
+            label="oracle (true evidence)")
+    ax.axhline(sep["limit"]["log_p"], color="C3", ls="--", lw=1,
+               label=r"$s^2 \to \infty$ limit")
+    ax.set_xscale("log")
+    ax.set_ylim(-9.0, -7.0)
+    ax.set_xlabel("prior amplitude $s^2$")
+    ax.set_ylabel("log evidence (nats)")
+    ax.set_title(rf"(a) separable labels, $\ell = {sep['l0']}$", loc="left")
+    ax.legend(fontsize=7, loc="lower right")
+
+    ax = axes[1]
+    ax.plot(s2, [r["t_log_Z"] - r["laplace"] for r in rows], "o-", color="C0",
+            label="Laplace")
+    ax.plot(s2, [r["t_log_Z"] - r["ep"] for r in rows], "s-", color="C1", label="EP")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("prior amplitude $s^2$")
+    ax.set_ylabel("nats below the oracle")
+    ax.set_title("(b) what each approximation is missing", loc="left")
+    ax.legend(fontsize=7, loc="lower right")
+
+    fig.tight_layout()
+    savefig(fig, name)
+
+
 def figure(amp, size, name="ep.png"):
     import matplotlib.pyplot as plt
 
@@ -238,8 +442,18 @@ def main(quick=False):
     print("\n3. size sweep (s2=4)")
     size = size_sweep(seeds=seeds, n_samples=n_samples, t_samples=t_samples)
 
+    print("\n5. ML-II through each approximation; 15% of labels flipped (n=24)")
+    flipped = ml2_flipped(steps=40 if quick else 250, t_samples=t_samples)
+    print("\n   separable labels: the evidence against amplitude")
+    sep = ml2_separable(
+        s2_grid=np.geomspace(1.0, 4096.0, 4) if quick else None,
+        l_grid=np.geomspace(0.4, 2.0, 5) if quick else None,
+        t_samples=t_samples, limit_samples=500_000 if quick else 4_000_000)
+
     figure(amp, size)
-    save_results("ep", {"control": control, "amplitude": amp, "size": size})
+    figure_ml2(sep)
+    save_results("ep", {"control": control, "amplitude": amp, "size": size,
+                        "ml2": {"flipped": flipped, "separable": sep}})
     return control, amp, size
 
 
