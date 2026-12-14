@@ -6,12 +6,14 @@ evaluation touches all n points. Hensman, Fusi & Lawrence (2013) keep
 q(u) = N(m, S) explicit instead. The bound is then a sum over data points plus
 one KL term, so an unbiased estimate needs only a minibatch.
 
-This module implements that half of SVGP: q(u) only. The kernel
-hyperparameters, sigma^2 and Z are held fixed (typically at an SGPR fit), and
-the gradients of the uncollapsed bound in them are not implemented. What is
-here is the part with a closed-form answer to check against: at fixed
-(theta, sigma^2, Z) the best q(u) is the one SGPR already computes, and the
-uncollapsed bound there equals SGPR's collapsed F exactly (theory Sec. 9.9).
+This module fits q(u) only. The kernel hyperparameters, sigma^2 and Z are
+held fixed during a fit (typically at an SGPR fit). ``elbo_grads`` returns the
+uncollapsed bound's gradients in them at the q(u) in hand, full-data or as
+unbiased minibatch estimates, but no optimizer here takes steps with them.
+What is here is the part with a closed-form answer to check against: at fixed
+(theta, sigma^2, Z) the best q(u) is the one SGPR already computes, the
+uncollapsed bound there equals SGPR's collapsed F exactly, and its gradients
+there equal the collapsed bound's (theory Sec. 9.9).
 
 Whitened coordinates. With Luu = chol(Kuu + jitter I), write u = Luu v, so the
 prior is v ~ N(0, I) and q(v) = N(m, S). With A = Luu^-1 Kuf (the same A as
@@ -48,8 +50,9 @@ bound at fixed (theta, sigma^2, Z) needs y only through A A^T, A y, y^T y and
 sum(lambda), which are sums over points, so it streams in the same chunks. The
 1/t pass above *is* that streamed computation. At fixed hyperparameters,
 minibatching buys no n the collapsed bound cannot reach; what it buys in
-Hensman et al. is a hyperparameter step that does not wait for a full pass,
-and that is the half not implemented here.
+Hensman et al. is a hyperparameter step that does not wait for a full pass.
+``elbo_grads`` gives the gradient such a step needs; the loop that takes the
+steps is not implemented here.
 
 Lambda stays positive definite along the way: every target is at least I, and
 a convex combination of positive definite matrices is positive definite.
@@ -66,8 +69,8 @@ from typing import TYPE_CHECKING, Callable, Iterator
 
 import numpy as np
 
-from gp.linalg import cho_solve, solve_lower
-from gp.sparse import kernel_diag
+from gp.linalg import cho_solve, solve_lower, solve_upper
+from gp.sparse import kernel_diag, kernel_grad_diag
 
 if TYPE_CHECKING:
     from gp.kernels import Kernel
@@ -79,7 +82,8 @@ class SVGP:
     Parameters
     ----------
     kernel : gp.kernels.Kernel
-        Held fixed; nothing here moves its hyperparameters.
+        Held fixed; nothing here moves its hyperparameters (``elbo_grads``
+        reports the bound's gradient in them, and that is all).
     Z : array of shape (M, d)
         Inducing inputs, held fixed. Copied on construction.
     noise_var : float
@@ -255,6 +259,116 @@ class SVGP:
         """Unbiased minibatch estimate of elbo(): (n / b) data_term(idx) - kl()."""
         idx = np.asarray(idx)
         return self.n / len(idx) * self.data_term(idx) - self.kl()
+
+    # -- gradients in the hyperparameters and Z, at fixed q(v) -------------------
+
+    def _data_grads(self, idx: np.ndarray, m: np.ndarray, S: np.ndarray,
+                    with_Z: bool) -> "tuple[np.ndarray, np.ndarray | None]":
+        """d data_term(idx) / d (theta, log sigma^2) and / d Z, at fixed (m, S).
+
+        The data term reads the kernel through A = Luu^-1 Kuf and diag(Kff).
+        Its derivative in A is
+
+            G = [ m r^T + (I - S) A ] / sigma^2,        r = y - A^T m,
+
+        and A moves with Kuf directly and with Kuu through the Cholesky
+        factor: dA = Luu^-1 dKuf - Luu^-1 dLuu A, with
+        dLuu = Luu Phi(Luu^-1 dKuu Luu^-T) and Phi = lower triangle, half the
+        diagonal. Pulling both back gives the two contractors (theory 9.29)
+
+            Kuf_bar = Luu^-T G,
+            Kuu_bar = -sym( Luu^-T Phi(G A^T) Luu^-1 ).
+
+        The Cholesky derivative cannot be skipped the way SGPR skips it. The
+        collapsed bound depends on Luu only through Kuu^-1; here m and S are
+        held fixed in *whitened* coordinates, so which square root of Kuu does
+        the whitening matters, and the triangular mask is what records it.
+
+        The jitter is differentiated for the reason given in
+        ``SGPR._grad_params``. The Z block assumes k(z, z) does not depend on
+        z, as SGPR's does; the kernels with a ``dK_dX1`` here are stationary.
+        """
+        A, lam, y = self.columns(idx)
+        s2 = self.noise_var
+        r = y - A.T @ m
+        quad_S = np.sum(A * (S @ A), axis=0)
+        G = (np.outer(m, r) + A - S @ A) / s2                       # (M, b)
+
+        Kuf_bar = solve_upper(self.L_uu.T, G)                       # (M, b)
+        T = np.tril(G @ A.T)
+        T[np.diag_indices_from(T)] *= 0.5
+        Kuu_bar = solve_upper(self.L_uu.T, solve_upper(self.L_uu.T, T.T).T)
+        Kuu_bar = -0.5 * (Kuu_bar + Kuu_bar.T)
+
+        Xb = self.X[np.asarray(idx)]
+        eye = np.eye(self.n_inducing)
+        grads = [
+            float(np.sum(Kuf_bar * guf))
+            + float(np.sum(
+                Kuu_bar * (guu + self.jitter * float(np.mean(np.diag(guu))) * eye)
+            ))
+            - 0.5 * float(np.sum(gff)) / s2
+            for guf, guu, gff in zip(self.kernel.grads(self.Z, Xb),
+                                     self.kernel.grads(self.Z, self.Z),
+                                     kernel_grad_diag(self.kernel, Xb))
+        ]
+        grads.append(-0.5 * len(y)
+                     + 0.5 * float(np.sum(r**2) + np.sum(lam + quad_S)) / s2)
+
+        grad_Z = None
+        if with_Z:
+            grad_Z = (
+                np.einsum("mj,mja->ma", Kuf_bar, self.kernel.dK_dX1(self.Z, Xb))
+                + 2.0 * np.einsum("mj,mja->ma", Kuu_bar,
+                                  self.kernel.dK_dX1(self.Z, self.Z))
+            )
+        return np.array(grads), grad_Z
+
+    def elbo_grads(self, idx: "np.ndarray | None" = None, with_Z: bool = True,
+                   ) -> "tuple[float, np.ndarray, np.ndarray | None]":
+        """The bound and its gradients in (theta, log sigma^2) and in Z.
+
+        q(v) = N(m, S) is held fixed in whitened coordinates, where the KL term
+        does not depend on the kernel or on Z, so only the data term
+        contributes. Returns ``(L, grad_params, grad_Z)`` with ``grad_params``
+        ordered as the kernel's ``theta`` followed by log sigma^2, the same
+        layout as ``SGPR.params``, and ``grad_Z`` shaped like Z.
+
+        With ``idx`` given, all three are the minibatch estimates: (n / b)
+        times the batch's data term, minus the KL for the value. They are
+        unbiased because the data term is a sum over points. With ``idx=None``
+        they are the full-data quantities, accumulated in chunks when A is not
+        stored.
+
+        At the optimal q(v) the full-data gradients equal the collapsed
+        bound's (``SGPR.elbo_and_grads``): the bound is stationary in q there,
+        so moving q along with the hyperparameters adds nothing to first
+        order. That identity is the check in ``tests/test_svgp.py``. Away from
+        the optimum the two differ, and this is the gradient of the bound at
+        the q in hand, not of the collapsed one.
+
+        ``with_Z=False`` skips the Z block, which is the only part that needs
+        the kernel's input-space derivative; ``grad_Z`` is then None.
+
+        Nothing here moves the hyperparameters. After changing ``kernel.theta``,
+        ``noise_var`` or ``Z`` by hand, call ``setup`` again; q(v) is kept.
+        """
+        assert self._ready
+        m, S = self.moments()
+        if idx is None:
+            parts = [self._data_grads(c, m, S, with_Z) for c in self._chunks()]
+            scale = 1.0
+            value = self.elbo()
+        else:
+            idx = np.asarray(idx)
+            parts = [self._data_grads(idx, m, S, with_Z)]
+            scale = self.n / len(idx)
+            value = self.elbo_estimate(idx)
+        grad_params = scale * np.sum([p[0] for p in parts], axis=0)
+        grad_Z = None
+        if with_Z:
+            grad_Z = scale * np.sum([p[1] for p in parts], axis=0)
+        return value, grad_params, grad_Z
 
     # -- natural gradients -------------------------------------------------------
 

@@ -1304,8 +1304,37 @@ predictive distribution being conservative pointwise. It is not.
   and `tests/test_svgp.py` checks both the result and the memory. What
   minibatching does buy is a hyperparameter step that does not wait for a full
   pass, and a likelihood that is not Gaussian. Non-Gaussian likelihoods lose
-  the linearity above, and the hyperparameter and `Z` gradients of (9.28) are
-  not implemented.
+  the linearity above and are not implemented.
+
+  The hyperparameter and `Z` gradients of (9.28) at fixed `(m, S)` are
+  (`SVGP.elbo_grads`). The KL term does not see the kernel in whitened
+  coordinates, so only the data term moves. Its derivative in `A` is
+
+  ```
+  G = [ m r^T + (I - S) A ] / sigma^2,        r = y - A^T m,
+  ```
+
+  and `A = Luu^{-1} Kuf` moves as `dA = Luu^{-1} dKuf - Luu^{-1} dLuu A`, with
+  `dLuu = Luu Phi(Luu^{-1} dKuu Luu^{-T})` and `Phi` the lower triangle with
+  half the diagonal. Since `<X, Luu Phi(Y)> = <Phi(Luu^T X), Y>`, pulling back
+  gives
+
+  ```
+  dL = <Kuf_bar, dKuf> + <Kuu_bar, dKuu> - (1 / (2 sigma^2)) sum_i dk(x_i, x_i),
+  Kuf_bar = Luu^{-T} G,      Kuu_bar = -sym( Luu^{-T} Phi(G A^T) Luu^{-1} ),     (9.29)
+  dL / d log sigma^2 = -n/2 + [ ||r||^2 + sum_i (lambda_i + a_i^T S a_i) ] / (2 sigma^2).
+  ```
+
+  `Z` enters through one row of `Kuf` and one row and column of `Kuu`, so its
+  gradient contracts `Kuf_bar` with `dKuf/dZ` and `2 Kuu_bar` with `dKuu/dZ`,
+  the same shape as (9.20). Every term is a sum over points, so `(n/b)` times
+  a minibatch's is unbiased. The collapsed gradient (9.18) never needed
+  `Phi`: (9.8) reads `Luu` only through `Kuu^{-1}`. Here `(m, S)` are fixed
+  in coordinates that `Luu` defines, so the choice of square root matters and
+  the mask records it. At `q*` the bound is stationary in `q`, so (9.29)
+  must equal (9.18) to (9.20) there, and `tests/test_svgp.py` checks that it
+  does (and that at a `q` away from `q*` it does not). What is still not here is the
+  optimizer that alternates these steps with the natural-gradient ones.
 - Non-stationary and cusped kernels. `Gibbs` has no input-space derivative
   derived here and `Matern nu=0.5` has none to derive, so (9.20) does not apply
   to either; both raise rather than return something plausible.

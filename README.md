@@ -62,7 +62,7 @@ derived in Sec. 2 and checked against central differences in the tests.
 | [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space: the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
 | [`gp/laplace.py`](gp/laplace.py) | **Non-Gaussian likelihoods** via the Laplace approximation (R&W Alg. 3.1/3.2): Bernoulli-logit, Poisson-log and a Gaussian control, a damped Newton solve that factorizes $B = I + W^{1/2}KW^{1/2}$ rather than $K$, the approximate log evidence, and predictive probabilities averaged over the latent by Gauss-Hermite quadrature, and the evidence gradient with its implicit $d\hat f/d\theta$ term (R&W Alg. 5.1) so ML-II is gradient ascent rather than a grid (§16) |
 | [`gp/ep.py`](gp/ep.py) | **Expectation propagation** (R&W Alg. 3.5/3.6) for the same likelihoods: sequential moment-matching site updates, tilted moments by a trapezoid rule on a window derived from log-concavity (checked against the probit closed form), the EP evidence in a form that never divides by a site precision (theory §10.7), predictions, and the evidence gradient at the fixed point (R&W (5.27), theory §10.8) with ML-II by gradient ascent on it. Exact on the Gaussian control through the quadrature, no special case (§17) |
-| [`gp/svgp.py`](gp/svgp.py) | The **uncollapsed** sparse bound (Hensman et al. 2013): $q(u)=\mathcal N(m,S)$ in whitened coordinates, an unbiased minibatch estimate of the bound, and **natural-gradient** steps on minibatches. Hyperparameters and $Z$ are held fixed; at the optimal $q(u)$ the bound and the predictions equal the collapsed SGPR's exactly, which is what the tests check. `store=False` forms each batch's columns of $A$ on demand, so a fit holds $O(bM)$ of $A$ instead of $O(nM)$ |
+| [`gp/svgp.py`](gp/svgp.py) | The **uncollapsed** sparse bound (Hensman et al. 2013): $q(u)=\mathcal N(m,S)$ in whitened coordinates, an unbiased minibatch estimate of the bound, and **natural-gradient** steps on minibatches. At the optimal $q(u)$ the bound and the predictions equal the collapsed SGPR's exactly, which is what the tests check. `elbo_grads` gives the bound's gradients in the kernel hyperparameters, $\sigma^2$ and $Z$ at fixed $q$, full-data or as unbiased minibatch estimates; no optimizer here takes steps with them yet. `store=False` forms each batch's columns of $A$ on demand, so a fit holds $O(bM)$ of $A$ instead of $O(nM)$ |
 | [`gp/nn.py`](gp/nn.py) | A finite-width one-hidden-layer ReLU network with **hand-written backprop**, the empirical object the NTK theory predicts |
 | [`gp/ntk.py`](gp/ntk.py) | Arc-cosine kernels $\kappa_0,\kappa_1$ (Cho & Saul 2009), the NNGP and NTK of that network, and the **closed-form linearized-GD trajectory** as a geometric series |
 
@@ -1439,7 +1439,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 578 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 586 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1533,11 +1533,18 @@ monthly record), is committed, so there is nothing to download.
   $\sum_i \lambda_i$, which are sums, so the collapsed bound streams in the
   same chunks, and the $1/t$ pass above is exactly that streamed computation
   (theory §9.9). What minibatching buys is a hyperparameter step that does not
-  wait for a full pass, and that is the half not here: the kernel
-  hyperparameters, $\sigma^2$ and $Z$ stay fixed at whatever they were (an
-  SGPR fit, say), because the uncollapsed bound's gradients in them are not
-  implemented. Deep or learned kernels are not here either, which is the other
-  half of what modern sparse GPs do with $Z$.
+  wait for a full pass. The gradient such a step needs is here:
+  `SVGP.elbo_grads` returns the uncollapsed bound's gradients in the kernel
+  hyperparameters, $\sigma^2$ and $Z$ at fixed $q(u)$, as unbiased minibatch
+  estimates, checked against finite differences and, at the optimal $q(u)$,
+  against the collapsed bound's own gradient (they agree to float precision
+  there, and at the off-optimum $q(u)$ the tests use they are further apart
+  than the gradient is large). The loop that uses it is not: nothing here
+  alternates natural-gradient steps on $q(u)$ with stochastic steps on the
+  hyperparameters, so there is no measurement of how such a fit compares with
+  full-batch SGPR, and the hyperparameters still stay wherever they were put
+  (an SGPR fit, say). Deep or learned kernels are not here either, which is
+  the other half of what modern sparse GPs do with $Z$.
 - **The sparse results now reach $d = 2$, and one of the questions this bullet
   used to ask came back unanswerable rather than answered.** §15 settles two
   parts: k-means replaces the quantile rule, and "$Z$ spacing ≈ 0.7 fitted

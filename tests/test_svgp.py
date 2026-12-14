@@ -253,3 +253,135 @@ def test_a_streamed_fit_holds_a_batch_of_a_not_all_of_it():
     per_point_streamed = (peak(2 * n, False) - peak(n, False)) / n
     assert per_point_stored >= 8 * M
     assert per_point_streamed <= 16
+
+
+# -- gradients in the hyperparameters and Z, at fixed q(v) ---------------------
+
+
+def _rebuilt(svgp, params=None, Z=None):
+    """The bound after moving (theta, log sigma^2) or Z, with q(v) left alone."""
+    kernel, s2, Z0 = svgp.kernel, svgp.noise_var, svgp.Z
+    theta0 = kernel.theta.copy()
+    try:
+        if params is not None:
+            kernel.theta = params[:-1]
+            svgp.noise_var = float(np.exp(params[-1]))
+        if Z is not None:
+            svgp.Z = Z
+        return svgp.setup(svgp.X, svgp.y, store=svgp.stored).elbo()
+    finally:
+        kernel.theta = theta0
+        svgp.noise_var, svgp.Z = s2, Z0
+        svgp.setup(svgp.X, svgp.y, store=svgp.stored)
+
+
+def _fd_params(svgp, h=1e-5):
+    p0 = np.concatenate([svgp.kernel.theta, [np.log(svgp.noise_var)]])
+    out = np.empty_like(p0)
+    for i in range(len(p0)):
+        e = np.zeros_like(p0)
+        e[i] = h
+        out[i] = (_rebuilt(svgp, params=p0 + e) - _rebuilt(svgp, params=p0 - e)) / (2 * h)
+    return out
+
+
+def _fd_Z(svgp, h=1e-5):
+    Z0 = svgp.Z.copy()
+    out = np.empty_like(Z0)
+    for i in np.ndindex(*Z0.shape):
+        e = np.zeros_like(Z0)
+        e[i] = h
+        out[i] = (_rebuilt(svgp, Z=Z0 + e) - _rebuilt(svgp, Z=Z0 - e)) / (2 * h)
+    return out
+
+
+def _arbitrary_q(svgp, seed=3):
+    """A q(v) that is neither the prior nor the optimum."""
+    rng = np.random.default_rng(seed)
+    M = svgp.n_inducing
+    R = 0.4 * rng.standard_normal((M, M))
+    svgp.set_moments(0.7 * rng.standard_normal(M), 0.3 * np.eye(M) + R @ R.T)
+
+
+@pytest.mark.parametrize("factory", [lambda: RBF(s2=1.2, l=0.8),
+                                     lambda: Matern(s2=0.9, l=1.1, nu=2.5)])
+def test_gradients_match_finite_differences_at_an_arbitrary_q(factory):
+    """Away from the optimum, where the collapsed bound's gradient is no guide."""
+    X, y, sgpr, svgp = _pair(factory)
+    _arbitrary_q(svgp)
+    _, g_params, g_Z = svgp.elbo_grads()
+    fd_p, fd_Z = _fd_params(svgp), _fd_Z(svgp)
+    assert np.max(np.abs(g_params - fd_p)) < 1e-6 * np.max(np.abs(fd_p))
+    assert np.max(np.abs(g_Z - fd_Z)) < 1e-6 * np.max(np.abs(fd_Z))
+
+
+def test_gradients_at_the_optimal_q_are_the_collapsed_bounds():
+    """The bound is stationary in q at its optimum, so the partial derivative
+    at fixed q equals the total derivative of the collapsed F."""
+    X, y, sgpr, svgp = _pair()
+    svgp.natgrad_step(np.arange(svgp.n), rho=1.0)
+    value, g_params, g_Z = svgp.elbo_grads()
+    F, c_params, c_Z = sgpr.elbo_and_grads()
+    assert value == pytest.approx(F, abs=1e-9)
+    assert np.max(np.abs(g_params - c_params)) < 1e-8 * np.max(np.abs(c_params))
+    assert np.max(np.abs(g_Z - c_Z)) < 1e-8 * np.max(np.abs(c_Z))
+
+
+def test_away_from_the_optimum_they_are_not_the_collapsed_bounds():
+    """Guards the test above against passing because q is ignored."""
+    X, y, sgpr, svgp = _pair()
+    _arbitrary_q(svgp)
+    _, g_params, g_Z = svgp.elbo_grads()
+    _, c_params, c_Z = sgpr.elbo_and_grads()
+    assert np.max(np.abs(g_params - c_params)) > 1e-2 * np.max(np.abs(c_params))
+    assert np.max(np.abs(g_Z - c_Z)) > 1e-2 * np.max(np.abs(c_Z))
+
+
+def test_minibatch_gradients_average_to_the_full_ones_over_a_partition():
+    X, y, sgpr, svgp = _pair()
+    _arbitrary_q(svgp)
+    _, g_params, g_Z = svgp.elbo_grads()
+    order = np.random.default_rng(5).permutation(svgp.n)
+    parts = [svgp.elbo_grads(idx) for idx in order.reshape(8, 12)]
+    assert np.allclose(np.mean([p[1] for p in parts], axis=0), g_params,
+                       rtol=1e-11, atol=1e-11)
+    assert np.allclose(np.mean([p[2] for p in parts], axis=0), g_Z,
+                       rtol=1e-11, atol=1e-11)
+    assert parts[0][0] == pytest.approx(svgp.elbo_estimate(order[:12]))
+    # one batch alone is an estimate, not the answer
+    assert np.max(np.abs(parts[0][1] - g_params)) > 1e-3 * np.max(np.abs(g_params))
+
+
+def test_streamed_gradients_match_the_stored_ones(monkeypatch):
+    X, y, sgpr, svgp = _pair()
+    _arbitrary_q(svgp)
+    stored = svgp.elbo_grads()
+    monkeypatch.setattr(SVGP, "CHUNK", 25)          # 96 points: a ragged last chunk
+    svgp.setup(X, y, store=False)
+    streamed = svgp.elbo_grads()
+    assert streamed[0] == pytest.approx(stored[0], rel=1e-12)
+    assert np.allclose(streamed[1], stored[1], rtol=1e-11, atol=1e-11)
+    assert np.allclose(streamed[2], stored[2], rtol=1e-11, atol=1e-11)
+
+
+def test_the_jitter_is_differentiated():
+    """At a loading large enough to see, dropping its theta-dependence shows."""
+    X, y = _data()
+    Z = np.linspace(-4, 4, 10).reshape(-1, 1)
+    svgp = SVGP(RBF(s2=1.2, l=0.8), Z=Z, noise_var=0.04, jitter=1e-3).setup(X, y)
+    _arbitrary_q(svgp)
+    _, g_params, _ = svgp.elbo_grads(with_Z=False)
+    fd_p = _fd_params(svgp)
+    assert np.max(np.abs(g_params - fd_p)) < 1e-6 * np.max(np.abs(fd_p))
+
+
+def test_without_z_no_input_derivative_is_needed():
+    """Matern nu=0.5 has no dK_dX1; the hyperparameter block must still work."""
+    X, y, sgpr, svgp = _pair(lambda: Matern(s2=0.9, l=1.1, nu=0.5))
+    _arbitrary_q(svgp)
+    _, g_params, g_Z = svgp.elbo_grads(with_Z=False)
+    assert g_Z is None
+    fd_p = _fd_params(svgp)
+    assert np.max(np.abs(g_params - fd_p)) < 1e-6 * np.max(np.abs(fd_p))
+    with pytest.raises(NotImplementedError):
+        svgp.elbo_grads()
