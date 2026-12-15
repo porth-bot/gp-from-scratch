@@ -109,6 +109,9 @@ INSTRUMENTED = {
     "ep": "17.",
 }
 
+# Logs that back a Limitations bullet rather than a result section.
+LIMITATIONS_ONLY = {"svgp"}
+
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
 NOT_YET = [
@@ -2664,11 +2667,70 @@ def test_section_17_ml2_separable_prose():
     assert "finds it still rising at $s^2 = 4096$" in section("16.")
 
 
+# -- Limitations: SVGP's full loop (experiments/svgp.py) ----------------------
+
+def test_limitations_svgp_loop_against_full_batch_sgpr():
+    """Every number in the SVGP part of the collapsed-bound bullet."""
+    L = log("svgp")
+    ref = L["reference"]
+    para = quoted(README, r"(`SVGP\.train` uses it:[\s\S]*?)Deep or learned kernels")
+    passes = lambda t: int(t) * L["batch"] // L["n"]
+    last = str(max(L["read_at"]))
+    assert int(quoted(para, r"at\s+\$n = (\d+)\$, \$M")) == L["n"]
+    assert int(quoted(para, r"\$M = (\d+)\$")) == L["M"]
+    assert int(quoted(para, r"\(batch (\d+),")) == L["batch"]
+    assert_rounds_to(L["rho"], quoted(para, r"\\rho = (0\.\d+)\$, Adam"), "rho")
+    # the control, printed in scientific notation to two figures
+    printed = quoted(para, r"ends (\d\.\de-\d+) from it after")
+    assert float(f'{L["control_frozen_Z_max_param_diff"]:.1e}') == float(printed)
+    assert int(quoted(para, r"from it after (\d+) steps")) == ref["steps"]
+    assert_rounds_to(ref["F_4x_steps"] - ref["F"],
+                     quoted(para, r"within ([\d.]+) nats of converged"), "SGPR convergence")
+    assert int(quoted(para, r"converged after (\d+) passes")) == ref["steps"]
+    assert int(quoted(para, r"after (\d+) passes over three")) == passes(last)
+    assert len(L["seeds"]) == 3
+
+    def spread(arm, key, t=last):
+        vals = [L["arms"][arm][s][t][key] for s in map(str, L["seeds"])]
+        return min(vals), max(vals)
+
+    def short(arm, t=last):
+        vals = [ref["F"] - L["arms"][arm][s][t]["F"] for s in map(str, L["seeds"])]
+        return min(vals), max(vals)
+
+    lo, hi = quoted(para, r"ends ([\d.]+) to ([\d.]+) nats short")
+    assert_rounds_to(short("lr_0.01")[0], lo, "recipe shortfall, best seed")
+    assert_rounds_to(short("lr_0.01")[1], hi, "recipe shortfall, worst seed")
+    lo, hi, sg = quoted(para, r"\(([\d.]+) to ([\d.]+) against SGPR's ([\d.]+)\)")
+    assert_rounds_to(spread("lr_0.01", "s2")[0], lo, "recipe s2 low")
+    assert_rounds_to(spread("lr_0.01", "s2")[1], hi, "recipe s2 high")
+    assert_rounds_to(ref["s2"], sg, "SGPR s2")
+    lo, hi = quoted(para, r"another (\d+) to\s+(\d+) nats below")
+    assert_rounds_to(-spread("lr_0.01", "q_gap")[1], lo, "q gap smallest")
+    assert_rounds_to(-spread("lr_0.01", "q_gap")[0], hi, "q gap largest")
+    lo, hi = quoted(para, r"faster: ([\d.]+) to\s+([\d.]+) nats short")
+    assert_rounds_to(short("lr_0.05")[0], lo, "lr 0.05 shortfall, best seed")
+    assert_rounds_to(short("lr_0.05")[1], hi, "lr 0.05 shortfall, worst seed")
+    worst_any = max(ref["F"] - r["F"] for arm in L["arms"]["lr_0.05"].values()
+                    for r in arm.values())
+    assert_rounds_to(worst_any, quoted(para, r"passes, (\d+) at one earlier"),
+                     "lr 0.05 worst read-out")
+    lo, hi, sl = quoted(para, r"wandering to ([\d.]+) to ([\d.]+) against (\d\.\d+)")
+    assert_rounds_to(spread("lr_0.05", "l")[0], lo, "lr 0.05 l low")
+    assert_rounds_to(spread("lr_0.05", "l")[1], hi, "lr 0.05 l high")
+    assert_rounds_to(ref["l"], sl, "SGPR l")
+    # "worse rather than faster" and "still climbing" are claims about order
+    assert short("lr_0.05")[0] > short("lr_0.01")[1]
+    for s in map(str, L["seeds"]):
+        s2s = [L["arms"]["lr_0.01"][s][str(t)]["s2"] for t in L["read_at"]]
+        assert all(b > a for a, b in zip(s2s, s2s[1:]))
+
+
 # -- the instrument's own coverage -------------------------------------------
 
 def test_every_committed_log_is_checked_by_this_file():
     on_disk = {p.stem for p in LOGS.glob("*.json")} if LOGS.exists() else set()
-    unchecked = on_disk - set(INSTRUMENTED)
+    unchecked = on_disk - set(INSTRUMENTED) - LIMITATIONS_ONLY
     assert not unchecked, (
         f"logs/{sorted(unchecked)} are committed but no test here reads them, "
         "so writing them bought nothing"

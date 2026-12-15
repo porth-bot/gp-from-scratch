@@ -62,7 +62,7 @@ derived in Sec. 2 and checked against central differences in the tests.
 | [`gp/rff.py`](gp/rff.py) | **Random Fourier features** (Rahimi & Recht 2007): the RBF's spectral density from Bochner's theorem, a cos/sin feature map that reproduces $k(x,x)$ *exactly*, and Bayesian linear regression in that feature space: the $O(n^3) \to O(nD^2)$ approximate GP (§10) |
 | [`gp/laplace.py`](gp/laplace.py) | **Non-Gaussian likelihoods** via the Laplace approximation (R&W Alg. 3.1/3.2): Bernoulli-logit, Poisson-log and a Gaussian control, a damped Newton solve that factorizes $B = I + W^{1/2}KW^{1/2}$ rather than $K$, the approximate log evidence, and predictive probabilities averaged over the latent by Gauss-Hermite quadrature, and the evidence gradient with its implicit $d\hat f/d\theta$ term (R&W Alg. 5.1) so ML-II is gradient ascent rather than a grid (§16) |
 | [`gp/ep.py`](gp/ep.py) | **Expectation propagation** (R&W Alg. 3.5/3.6) for the same likelihoods: sequential moment-matching site updates, tilted moments by a trapezoid rule on a window derived from log-concavity (checked against the probit closed form), the EP evidence in a form that never divides by a site precision (theory §10.7), predictions, and the evidence gradient at the fixed point (R&W (5.27), theory §10.8) with ML-II by gradient ascent on it. Exact on the Gaussian control through the quadrature, no special case (§17) |
-| [`gp/svgp.py`](gp/svgp.py) | The **uncollapsed** sparse bound (Hensman et al. 2013): $q(u)=\mathcal N(m,S)$ in whitened coordinates, an unbiased minibatch estimate of the bound, and **natural-gradient** steps on minibatches. At the optimal $q(u)$ the bound and the predictions equal the collapsed SGPR's exactly, which is what the tests check. `elbo_grads` gives the bound's gradients in the kernel hyperparameters, $\sigma^2$ and $Z$ at fixed $q$, full-data or as unbiased minibatch estimates; no optimizer here takes steps with them yet. `store=False` forms each batch's columns of $A$ on demand, so a fit holds $O(bM)$ of $A$ instead of $O(nM)$ |
+| [`gp/svgp.py`](gp/svgp.py) | The **uncollapsed** sparse bound (Hensman et al. 2013): $q(u)=\mathcal N(m,S)$ in whitened coordinates, an unbiased minibatch estimate of the bound, and **natural-gradient** steps on minibatches. At the optimal $q(u)$ the bound and the predictions equal the collapsed SGPR's exactly, which is what the tests check. `elbo_grads` gives the bound's gradients in the kernel hyperparameters, $\sigma^2$ and $Z$ at fixed $q$, full-data or as unbiased minibatch estimates, and `train` alternates natural-gradient steps on $q$ with Adam steps on the rest (measured against full-batch SGPR in Limitations). `store=False` forms each batch's columns of $A$ on demand, so a fit holds $O(bM)$ of $A$ instead of $O(nM)$ |
 | [`gp/nn.py`](gp/nn.py) | A finite-width one-hidden-layer ReLU network with **hand-written backprop**, the empirical object the NTK theory predicts |
 | [`gp/ntk.py`](gp/ntk.py) | Arc-cosine kernels $\kappa_0,\kappa_1$ (Cho & Saul 2009), the NNGP and NTK of that network, and the **closed-form linearized-GD trajectory** as a geometric series |
 
@@ -1407,7 +1407,7 @@ One command, from a clean clone:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # tests, mypy, then all 18 experiments: ~28 min total
+./reproduce.sh                  # tests, mypy, then all 19 experiments: ~38 min total
 ```
 
 `requirements.txt` pins the exact versions every committed figure and number was
@@ -1439,7 +1439,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 586 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 596 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1539,11 +1539,25 @@ monthly record), is committed, so there is nothing to download.
   estimates, checked against finite differences and, at the optimal $q(u)$,
   against the collapsed bound's own gradient (they agree to float precision
   there, and at the off-optimum $q(u)$ the tests use they are further apart
-  than the gradient is large). The loop that uses it is not: nothing here
-  alternates natural-gradient steps on $q(u)$ with stochastic steps on the
-  hyperparameters, so there is no measurement of how such a fit compares with
-  full-batch SGPR, and the hyperparameters still stay wherever they were put
-  (an SGPR fit, say). Deep or learned kernels are not here either, which is
+  than the gradient is large). `SVGP.train` uses it: on each minibatch a
+  natural-gradient step on $q(u)$, then an Adam step on the hyperparameters,
+  $\sigma^2$ and $Z$. With the full batch and $\rho = 1$ it retraces
+  `maximize_elbo` step for step (tests; `experiments/svgp.py`'s control at
+  $n = 4000$, $Z$ frozen, ends 1.1e-7 from it after 600 steps, rounding
+  that Adam carries forward). **Measured against full-batch SGPR at
+  $n = 4000$, $M = 15$, it needs more passes over the data, not fewer.** SGPR's
+  ascent is within 0.06 nats of converged after 600 passes. The usual recipe
+  (batch 100, $\rho = 0.1$, Adam at 0.01) ends 2.6 to 4.1 nats short of it
+  after 750 passes over three batch orders, scored by the collapsed bound at
+  the hyperparameters it reached, with the signal variance still climbing
+  (1.40 to 1.88 against SGPR's 3.22). The $q(u)$ it carries is another 16 to
+  20 nats below the best one there, the spread a constant $\rho$ leaves.
+  Adam at 0.05, the full-batch step size, is worse rather than faster: 9.8 to
+  24.7 nats short after 750 passes, 84 at one earlier read-out, with the
+  lengthscale wandering to 0.86 to 1.05 against 1.69. So where one full pass
+  is cheap this loop has nothing to offer. The regime it exists for, an $n$
+  where one pass costs more than many minibatch steps, is not measured here.
+  Deep or learned kernels are not here either, which is
   the other half of what modern sparse GPs do with $Z$.
 - **The sparse results now reach $d = 2$, and one of the questions this bullet
   used to ask came back unanswerable rather than answered.** §15 settles two

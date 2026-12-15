@@ -6,11 +6,12 @@ evaluation touches all n points. Hensman, Fusi & Lawrence (2013) keep
 q(u) = N(m, S) explicit instead. The bound is then a sum over data points plus
 one KL term, so an unbiased estimate needs only a minibatch.
 
-This module fits q(u) only. The kernel hyperparameters, sigma^2 and Z are
-held fixed during a fit (typically at an SGPR fit). ``elbo_grads`` returns the
-uncollapsed bound's gradients in them at the q(u) in hand, full-data or as
-unbiased minibatch estimates, but no optimizer here takes steps with them.
-What is here is the part with a closed-form answer to check against: at fixed
+``fit`` fits q(u) only, with the kernel hyperparameters, sigma^2 and Z held
+fixed (typically at an SGPR fit). ``elbo_grads`` returns the uncollapsed
+bound's gradients in them at the q(u) in hand, full-data or as unbiased
+minibatch estimates, and ``train`` runs the whole loop: a natural-gradient
+step on q(u), then an Adam step on the rest, on the same minibatch.
+What anchors all of it is the part with a closed-form answer: at fixed
 (theta, sigma^2, Z) the best q(u) is the one SGPR already computes, the
 uncollapsed bound there equals SGPR's collapsed F exactly, and its gradients
 there equal the collapsed bound's (theory Sec. 9.9).
@@ -51,8 +52,8 @@ sum(lambda), which are sums over points, so it streams in the same chunks. The
 1/t pass above *is* that streamed computation. At fixed hyperparameters,
 minibatching buys no n the collapsed bound cannot reach; what it buys in
 Hensman et al. is a hyperparameter step that does not wait for a full pass.
-``elbo_grads`` gives the gradient such a step needs; the loop that takes the
-steps is not implemented here.
+``train`` takes those steps; ``experiments/svgp.py`` measures it against
+full-batch SGPR at an n where both run.
 
 Lambda stays positive definite along the way: every target is at least I, and
 a convex combination of positive definite matrices is positive definite.
@@ -82,12 +83,11 @@ class SVGP:
     Parameters
     ----------
     kernel : gp.kernels.Kernel
-        Held fixed; nothing here moves its hyperparameters (``elbo_grads``
-        reports the bound's gradient in them, and that is all).
+        Held fixed by ``fit``; ``train`` moves its hyperparameters in place.
     Z : array of shape (M, d)
-        Inducing inputs, held fixed. Copied on construction.
+        Inducing inputs. Copied on construction; ``train`` may move them.
     noise_var : float
-        Observation-noise variance sigma^2, held fixed.
+        Observation-noise variance sigma^2; ``train`` moves it too.
     jitter : float
         Loading on Kuu relative to its mean diagonal, the same convention and
         default as ``SGPR`` so the two share A exactly.
@@ -350,8 +350,9 @@ class SVGP:
         ``with_Z=False`` skips the Z block, which is the only part that needs
         the kernel's input-space derivative; ``grad_Z`` is then None.
 
-        Nothing here moves the hyperparameters. After changing ``kernel.theta``,
-        ``noise_var`` or ``Z`` by hand, call ``setup`` again; q(v) is kept.
+        This only reads the gradients; ``train`` is what steps on them. After
+        changing ``kernel.theta``, ``noise_var`` or ``Z`` by hand, call
+        ``setup`` again; q(v) is kept.
         """
         assert self._ready
         m, S = self.moments()
@@ -417,6 +418,79 @@ class SVGP:
                 if callback is not None:
                     callback(t, self)
         return self
+
+    # -- the full stochastic loop --------------------------------------------------
+
+    def train(self, X: np.ndarray, y: np.ndarray, batch_size: int, steps: int,
+              lr: float = 0.01, rho: "Callable[[int], float] | float" = 0.1,
+              optimize_Z: bool = True,
+              rng: "np.random.Generator | None" = None,
+              betas: "tuple[float, float]" = (0.9, 0.999), eps: float = 1e-8,
+              callback: "Callable[[int, np.ndarray, float], None] | None" = None,
+              store: bool = False) -> "list[float]":
+        """Alternate a natural-gradient step on q(v) with an Adam step on the rest.
+
+        Each step draws one minibatch B (full batches from a fresh permutation
+        each epoch, the remainder dropped, as in ``fit``), takes
+        ``natgrad_step(B, rho_t)``, then reads ``elbo_grads(B)`` at the updated
+        q(v) and takes one Adam step on the kernel's log hyperparameters,
+        log sigma^2 and, with ``optimize_Z``, the inducing inputs, packed in
+        the order ``SGPR.params`` then ``Z.ravel()``, as ``maximize_elbo``
+        packs them. After each Adam step Luu is refactored (``setup`` with the
+        same ``store``) and q(v) is kept where it is in whitened coordinates.
+
+        ``rho`` defaults to a constant 0.1 rather than ``fit``'s 1/t: once the
+        hyperparameters move, old batch targets were computed under an old
+        kernel, and 1/t would keep averaging them in with equal weight.
+
+        Returns the per-step values (the minibatch estimate of the bound
+        before the Adam step) and leaves the model at the *last* iterate.
+        Unlike ``adam_maximize`` it does not keep the best one: the values are
+        noisy estimates, and picking their maximum selects for noise.
+        ``callback(t, packed_params, value)`` is called after each step.
+
+        With ``batch_size = n`` and ``rho = 1`` every q step lands on the
+        optimum, where these gradients are the collapsed bound's, so the
+        trajectory is ``maximize_elbo``'s step for step (``tests/test_svgp.py``).
+        """
+        self.setup(X, y, store=store)
+        if not 1 <= batch_size <= self.n:
+            raise ValueError("batch_size must be in [1, n]")
+        if steps < 1:
+            raise ValueError("steps must be at least 1")
+        rng = np.random.default_rng() if rng is None else rng
+        schedule = rho if callable(rho) else (lambda t, r=float(rho): r)
+        n_theta = int(self.kernel.theta.size)
+        Z_shape = self.Z.shape
+
+        vec = np.concatenate([self.kernel.theta, [np.log(self.noise_var)]])
+        if optimize_Z:
+            vec = np.concatenate([vec, self.Z.ravel()])
+        m1 = np.zeros_like(vec)
+        m2 = np.zeros_like(vec)
+        b1, b2 = betas
+
+        def batches() -> Iterator[np.ndarray]:
+            while True:
+                yield from _batches(rng.permutation(self.n), batch_size)
+
+        history: "list[float]" = []
+        for t, idx in zip(range(1, steps + 1), batches()):
+            self.natgrad_step(idx, schedule(t))
+            value, g_params, g_Z = self.elbo_grads(idx, with_Z=optimize_Z)
+            g = g_params if g_Z is None else np.concatenate([g_params, g_Z.ravel()])
+            history.append(value)
+            m1 = b1 * m1 + (1 - b1) * g
+            m2 = b2 * m2 + (1 - b2) * g**2
+            vec = vec + lr * (m1 / (1 - b1**t)) / (np.sqrt(m2 / (1 - b2**t)) + eps)
+            self.kernel.theta = vec[:n_theta]
+            self.noise_var = float(np.exp(vec[n_theta]))
+            if optimize_Z:
+                self.Z = vec[n_theta + 1:].reshape(Z_shape).copy()
+            self.setup(self.X, self.y, store=store)
+            if callback is not None:
+                callback(t, vec.copy(), value)
+        return history
 
     # -- prediction ---------------------------------------------------------------
 

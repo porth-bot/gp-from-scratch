@@ -9,9 +9,10 @@
 # That number is measured, not estimated: 1537 s from a fresh clone on the
 # pinned environment. Four steps are most of it -- 16 (sparse2d, 684 s), 3
 # (CO2, 322 s with four ML-II fits; it now runs eight), 13 (FITC, 40 fits,
-# 171 s), 17 (Laplace, 83 s); 18 (EP, ~30 s) was added after that run
+# 171 s), 17 (Laplace, 83 s); 18 (EP, ~30 s) and 19 (SVGP, ~10 min wall
+# clock on an M4, 180 s of CPU) were added after that run
 # -- against 229 s for the other thirteen experiments and 48 s for the tests
-# and mypy. The README quotes ~28 min from a different run; Sec. 14 is the
+# and mypy. The README quotes ~38 min, that run's ~28 plus step 19; Sec. 14 is the
 # section about why two runs of the same work disagree by that much, so take
 # either as an order of magnitude and neither as a property of the code.
 #
@@ -96,6 +97,7 @@ step "15. cost: seconds, bytes, and the exponents"      experiments/cost_scaling
 step "16. sparse GPs at d=2: what survives the lift"   experiments/sparse2d.py
 step "17. Laplace: a likelihood that is not Gaussian"   experiments/laplace.py
 step "18. expectation propagation vs Laplace vs oracles" experiments/ep.py
+step "19. SVGP's full loop vs full-batch SGPR"          experiments/svgp.py
 
 echo
 echo "=================================================================="

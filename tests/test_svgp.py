@@ -385,3 +385,102 @@ def test_without_z_no_input_derivative_is_needed():
     assert np.max(np.abs(g_params - fd_p)) < 1e-6 * np.max(np.abs(fd_p))
     with pytest.raises(NotImplementedError):
         svgp.elbo_grads()
+
+
+# -- the full loop: natural-gradient steps on q, Adam on the rest -------------------
+
+def _ref_trajectory(X, y, steps, optimize_Z=True, lr=0.05):
+    from gp.optimize import maximize_elbo
+    traj = []
+    model = SGPR(RBF(s2=1.2, l=0.8), Z=np.linspace(-4, 4, 10).reshape(-1, 1),
+                 noise_var=0.04)
+    maximize_elbo(model, X, y, optimize_Z=optimize_Z, lr=lr, steps=steps,
+                  callback=lambda t, th, v: traj.append(th.copy()))
+    return np.array(traj)
+
+
+@pytest.mark.parametrize("optimize_Z", [True, False])
+@pytest.mark.parametrize("store", [True, False])
+def test_full_batch_unit_steps_retrace_maximize_elbo(optimize_Z, store):
+    """q lands on its optimum each step, where the gradients are the collapsed
+    bound's, so the stochastic loop must be the full-batch ascent step for step."""
+    X, y = _data()
+    ref = _ref_trajectory(X, y, 40, optimize_Z)
+    traj = []
+    svgp = SVGP(RBF(s2=1.2, l=0.8), Z=np.linspace(-4, 4, 10).reshape(-1, 1),
+                noise_var=0.04)
+    svgp.train(X, y, batch_size=len(y), steps=40, lr=0.05, rho=1.0,
+               optimize_Z=optimize_Z, store=store,
+               callback=lambda t, th, v: traj.append(th.copy()))
+    assert np.max(np.abs(np.array(traj) - ref)) < 1e-9
+    assert np.max(np.abs(ref[-1] - ref[0])) > 0.1          # it actually moved
+    # and the model is left at the last iterate, refactored there
+    assert np.allclose(svgp.kernel.theta, traj[-1][:2])
+    assert svgp.noise_var == pytest.approx(np.exp(traj[-1][2]))
+    if optimize_Z:
+        assert np.allclose(svgp.Z.ravel(), traj[-1][3:])
+    _, S = svgp.moments()
+    assert np.all(np.linalg.eigvalsh(S) > 0)
+
+
+def test_with_q_held_away_from_its_optimum_the_trajectory_differs():
+    """Guards the test above: a q step short of the optimum changes the path."""
+    X, y = _data()
+    ref = _ref_trajectory(X, y, 40)
+    traj = []
+    svgp = SVGP(RBF(s2=1.2, l=0.8), Z=np.linspace(-4, 4, 10).reshape(-1, 1),
+                noise_var=0.04)
+    svgp.train(X, y, batch_size=len(y), steps=40, lr=0.05, rho=0.5, store=True,
+               callback=lambda t, th, v: traj.append(th.copy()))
+    assert np.max(np.abs(np.array(traj) - ref)) > 1e-3
+
+
+def test_minibatch_training_climbs_the_collapsed_bound():
+    """At b = 12 of 96 the loop is noisy, but where it ends must beat where it
+    started on the quantity it is approximating."""
+    X, y = _data()
+    Z0 = np.linspace(-4, 4, 10).reshape(-1, 1)
+
+    def F(theta, log_s2, Z):
+        m = SGPR(RBF(), Z=Z, noise_var=1.0)
+        m.params = np.concatenate([theta, [log_s2]])
+        return m.fit(X, y).elbo()
+
+    k0 = RBF(s2=0.3, l=3.0)
+    start = F(k0.theta, np.log(0.5), Z0)
+    svgp = SVGP(RBF(s2=0.3, l=3.0), Z=Z0, noise_var=0.5)
+    hist = svgp.train(X, y, batch_size=12, steps=1500, lr=0.02,
+                      rng=np.random.default_rng(0))
+    end = F(svgp.kernel.theta, np.log(svgp.noise_var), svgp.Z)
+    assert len(hist) == 1500
+    assert end > start + 100
+    # and q(u) tracked: the uncollapsed bound there is close to F, not at the prior
+    assert svgp.elbo() > end - 0.05 * abs(end) and svgp.elbo() <= end + 1e-9
+
+
+def test_the_loop_draws_full_batches_across_epochs():
+    X, y = _data()
+    seen = []
+    svgp = SVGP(RBF(s2=1.2, l=0.8), Z=np.linspace(-4, 4, 10).reshape(-1, 1),
+                noise_var=0.04)
+    orig = svgp.natgrad_step
+
+    def spy(idx, rho):
+        seen.append(np.asarray(idx).copy())
+        return orig(idx, rho)
+
+    svgp.natgrad_step = spy                                   # type: ignore[method-assign]
+    svgp.train(X, y, batch_size=40, steps=5, rng=np.random.default_rng(0))
+    assert [len(s) for s in seen] == [40] * 5                 # 96 = 2*40 + 16 dropped
+    assert len(np.unique(np.concatenate(seen[:2]))) == 80     # no repeats in an epoch
+
+
+def test_train_bad_arguments_raise():
+    X, y = _data()
+    svgp = SVGP(RBF(), Z=np.linspace(-4, 4, 5).reshape(-1, 1))
+    with pytest.raises(ValueError):
+        svgp.train(X, y, batch_size=0, steps=10)
+    with pytest.raises(ValueError):
+        svgp.train(X, y, batch_size=10, steps=0)
+    with pytest.raises(ValueError):
+        svgp.train(X, y, batch_size=10, steps=5, rho=1.5)

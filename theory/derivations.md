@@ -1333,8 +1333,17 @@ predictive distribution being conservative pointwise. It is not.
   in coordinates that `Luu` defines, so the choice of square root matters and
   the mask records it. At `q*` the bound is stationary in `q`, so (9.29)
   must equal (9.18) to (9.20) there, and `tests/test_svgp.py` checks that it
-  does (and that at a `q` away from `q*` it does not). What is still not here is the
-  optimizer that alternates these steps with the natural-gradient ones.
+  does (and that at a `q` away from `q*` it does not). `SVGP.train` alternates
+  them with the natural-gradient ones: on each minibatch a step of size `rho`
+  on `q`, then (9.29) at the new `q` feeds one Adam step on the log
+  hyperparameters, `log sigma^2` and `Z`, after which `Luu` is refactored and
+  `(m, S)` are kept as they are in whitened coordinates. With the full batch
+  and `rho = 1` the `q` step lands on `q*` every time, where (9.29) is (9.18)
+  to (9.20), so the loop must retrace the collapsed ascent step for step, and
+  the tests check that it does. One caution the experiment ran into: Adam's
+  first step is `lr * sign(g)`, so a gradient component at rounding level
+  (the `Z` block at a badly conditioned `Kuu`) is enough to send the two
+  runs apart on step one without either being wrong.
 - Non-stationary and cusped kernels. `Gibbs` has no input-space derivative
   derived here and `Matern nu=0.5` has none to derive, so (9.20) does not apply
   to either; both raise rather than return something plausible.
