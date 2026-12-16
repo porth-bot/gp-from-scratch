@@ -1439,7 +1439,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 596 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 598 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1555,8 +1555,21 @@ monthly record), is committed, so there is nothing to download.
   Adam at 0.05, the full-batch step size, is worse rather than faster: 9.8 to
   24.7 nats short after 750 passes, 84 at one earlier read-out, with the
   lengthscale wandering to 0.86 to 1.05 against 1.69. So where one full pass
-  is cheap this loop has nothing to offer. The regime it exists for, an $n$
-  where one pass costs more than many minibatch steps, is not measured here.
+  is cheap this loop has nothing to offer. **At $n = 200{,}000$, the regime it
+  exists for, it is far ahead early and then gets worse, never near SGPR's
+  optimum.** Same function, init and settings
+  ([`experiments/svgp_large_n.py`](experiments/svgp_large_n.py)), batch 100,
+  so 2000 minibatch steps per pass, scored against SGPR's ascent after 1200
+  passes. After one pass the recipe is 384 to 487 nats short where SGPR is
+  244,215 short, and after 10 passes 33 to 64 short where SGPR is 200,153
+  short. SGPR is 38,677 short at 50 passes and 3.5 at 100, already closer
+  than any read-out of the recipe, and within 0.13 nats at 600. The recipe's
+  closest read-out is at 10 passes; at 20 it is 110 to 318 nats short again,
+  with the lengthscale past SGPR's 1.65 at 0.92 to 1.35 and the signal
+  variance at 0.32 to 0.94 against 2.71. Adam at 0.05 is never closer than
+  108 nats. So counted in passes, SVGP buys a fast rough fit at large $n$,
+  not the optimum. Whether a decaying $\rho$ or a larger batch stops the
+  drift is not measured here.
   Deep or learned kernels are not here either, which is
   the other half of what modern sparse GPs do with $Z$.
 - **The sparse results now reach $d = 2$, and one of the questions this bullet

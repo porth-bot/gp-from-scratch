@@ -110,7 +110,7 @@ INSTRUMENTED = {
 }
 
 # Logs that back a Limitations bullet rather than a result section.
-LIMITATIONS_ONLY = {"svgp"}
+LIMITATIONS_ONLY = {"svgp", "svgp_large_n"}
 
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
@@ -2724,6 +2724,75 @@ def test_limitations_svgp_loop_against_full_batch_sgpr():
     for s in map(str, L["seeds"]):
         s2s = [L["arms"]["lr_0.01"][s][str(t)]["s2"] for t in L["read_at"]]
         assert all(b > a for a, b in zip(s2s, s2s[1:]))
+
+
+def test_limitations_svgp_at_large_n():
+    """Every number in the n = 200,000 part of the same bullet."""
+    L = log("svgp_large_n")
+    ref = L["reference"]
+    final = str(L["reference_steps"])
+    F_ref = ref[final]["F"]
+    para = quoted(README, r"(\*\*At \$n = 200\{,\}000\$[\s\S]*?)Deep or learned kernels")
+    assert int("".join(quoted(para, r"\$n = (\d+)\{,\}(\d+)\$"))) == L["n"]
+    assert int(quoted(para, r"batch (\d+),")) == L["batch"]
+    assert int(quoted(para, r"so (\d+) minibatch steps")) == L["steps_per_pass"]
+    assert int(quoted(para, r"ascent after (\d+)\s+passes")) == L["reference_steps"]
+    assert len(L["seeds"]) == 3
+
+    def gap(F):
+        return F_ref - F
+
+    def ref_short(passes):
+        return gap(ref[str(passes)]["F"])
+
+    def recipe(p, key=None, arm="lr_0.01"):
+        rows = [L["arms"][arm][s][p] for s in map(str, L["seeds"])]
+        vals = [gap(r["F"]) if key is None else r[key] for r in rows]
+        return min(vals), max(vals)
+
+    def commas(s):
+        return float(s.replace(",", ""))
+
+    lo, hi, sg = quoted(para, r"one pass the recipe is (\d+) to (\d+) nats short where "
+                              r"SGPR is\s+([\d,]+) short")
+    assert_rounds_to(recipe("1")[0], lo, "1 pass best seed")
+    assert_rounds_to(recipe("1")[1], hi, "1 pass worst seed")
+    assert round(ref_short(1)) == commas(sg)
+    lo, hi, sg = quoted(para, r"after 10 passes (\d+) to (\d+) short where SGPR is ([\d,]+)")
+    assert_rounds_to(recipe("10")[0], lo, "10 passes best seed")
+    assert_rounds_to(recipe("10")[1], hi, "10 passes worst seed")
+    assert round(ref_short(10)) == commas(sg)
+    s50, s100 = quoted(para, r"SGPR is ([\d,]+) short at 50 passes and ([\d.]+) at 100")
+    assert round(ref_short(50)) == commas(s50)
+    assert_rounds_to(ref_short(100), s100, "SGPR at 100 passes")
+    # "already closer than any read-out of the recipe"
+    best_recipe = min(gap(r["F"]) for arm in L["arms"].values()
+                      for runs in arm.values() for r in runs.values())
+    assert ref_short(100) < best_recipe
+    assert_rounds_to(ref_short(600), quoted(para, r"within ([\d.]+) nats at 600"),
+                     "SGPR at 600 passes")
+    # "closest read-out is at 10 passes", for every seed
+    closest = quoted(para, r"closest read-out is at (\d+) passes")
+    for s in map(str, L["seeds"]):
+        runs = L["arms"]["lr_0.01"][s]
+        assert min(runs, key=lambda p: gap(runs[p]["F"])) == closest
+    lo, hi = quoted(para, r"at 20 it is (\d+) to (\d+) nats short again")
+    assert_rounds_to(recipe("20")[0], lo, "20 passes best seed")
+    assert_rounds_to(recipe("20")[1], hi, "20 passes worst seed")
+    sl, lo, hi = quoted(para, r"past SGPR's ([\d.]+) at ([\d.]+) to ([\d.]+)")
+    assert_rounds_to(ref[final]["l"], sl, "SGPR l")
+    assert_rounds_to(recipe("20", "l")[0], lo, "recipe l low at 20")
+    assert_rounds_to(recipe("20", "l")[1], hi, "recipe l high at 20")
+    assert recipe("20", "l")[1] < ref[final]["l"]
+    lo, hi, sg = quoted(para, r"variance at ([\d.]+) to ([\d.]+) against (\d\.\d+)")
+    assert_rounds_to(recipe("20", "s2")[0], lo, "recipe s2 low at 20")
+    assert_rounds_to(recipe("20", "s2")[1], hi, "recipe s2 high at 20")
+    assert_rounds_to(ref[final]["s2"], sg, "SGPR s2")
+    fast = "lr_" + quoted(para, r"Adam at (0\.\d+) is never")
+    best_fast = min(gap(r["F"]) for runs in L["arms"][fast].values()
+                    for r in runs.values())
+    assert_rounds_to(best_fast, quoted(para, r"never closer than\s+(\d+) nats"),
+                     "lr 0.05 closest read-out")
 
 
 # -- the instrument's own coverage -------------------------------------------

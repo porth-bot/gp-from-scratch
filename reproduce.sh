@@ -98,6 +98,7 @@ step "16. sparse GPs at d=2: what survives the lift"   experiments/sparse2d.py
 step "17. Laplace: a likelihood that is not Gaussian"   experiments/laplace.py
 step "18. expectation propagation vs Laplace vs oracles" experiments/ep.py
 step "19. SVGP's full loop vs full-batch SGPR"          experiments/svgp.py
+step "20. the same loop at n = 200,000"                experiments/svgp_large_n.py
 
 echo
 echo "=================================================================="

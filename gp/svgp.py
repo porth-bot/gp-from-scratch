@@ -53,7 +53,8 @@ sum(lambda), which are sums over points, so it streams in the same chunks. The
 minibatching buys no n the collapsed bound cannot reach; what it buys in
 Hensman et al. is a hyperparameter step that does not wait for a full pass.
 ``train`` takes those steps; ``experiments/svgp.py`` measures it against
-full-batch SGPR at an n where both run.
+full-batch SGPR at n = 4000, where a full pass is cheap, and
+``experiments/svgp_large_n.py`` at n = 200,000, where it is not.
 
 Lambda stays positive definite along the way: every target is at least I, and
 a convex combination of positive definite matrices is positive definite.
