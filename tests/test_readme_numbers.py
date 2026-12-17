@@ -110,7 +110,7 @@ INSTRUMENTED = {
 }
 
 # Logs that back a Limitations bullet rather than a result section.
-LIMITATIONS_ONLY = {"svgp", "svgp_large_n"}
+LIMITATIONS_ONLY = {"svgp", "svgp_large_n", "svgp_drift"}
 
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
@@ -2793,6 +2793,72 @@ def test_limitations_svgp_at_large_n():
                     for r in runs.values())
     assert_rounds_to(best_fast, quoted(para, r"never closer than\s+(\d+) nats"),
                      "lr 0.05 closest read-out")
+
+
+def test_limitations_what_stops_the_svgp_drift():
+    """Every number in the paragraph on the decaying schedules."""
+    L, big = log("svgp_drift"), log("svgp_large_n")
+    F_ref = big["reference"][str(big["reference_steps"])]["F"]
+    para = quoted(README, r"(\*\*What stops the drift is[\s\S]*?)Deep or learned kernels")
+    seeds = [str(s) for s in L["seeds"]]
+    reads = sorted(map(int, L["arms"]["constant"]["0"]))
+    last = reads[-1]
+
+    # The constant arm is svgp_large_n.py's recipe continued: same numbers.
+    for s in seeds:
+        old = big["arms"]["lr_0.01"][s]
+        for p in set(old) & set(L["arms"]["constant"][s]):
+            for key, value in old[p].items():
+                assert L["arms"]["constant"][s][p][key] == pytest.approx(value, rel=1e-6)
+
+    def short(arm, p=last):
+        vals = [F_ref - L["arms"][arm][s][str(p)]["F"] for s in seeds]
+        return min(vals), max(vals)
+
+    def check(pattern, measured, what):
+        for value, printed in zip(measured, quoted(para, pattern)):
+            assert_rounds_to(value, printed, what)
+
+    assert int(quoted(para, r"continues the recipe to (\d+) passes")) == last
+    check(r"Left constant, it is (\d+) to (\d+) nats short at 50", short("constant"), "constant")
+    check(r"and (\d+) to (\d+)\s+short at 50; it pays", short("lr_decay"), "lr decay")
+    check(r"at (\d+) to (\d+) short after 10 passes", short("lr_decay", 10), "lr decay at 10")
+    check(r"decayed instead it is (\d+) to (\d+) short at 50", short("rho_decay"), "rho decay")
+    s2 = [L["arms"]["rho_decay"][s][str(last)]["s2"] for s in seeds]
+    check(r"wrong way, to ([\d.]+) to ([\d.]+)\.", (min(s2), max(s2)), "rho decay s2")
+    check(r"rate alone \((\d+) to (\d+)\)", short("both_decay"), "both")
+    check(r"batch of 1000 is (\d+) to\s+(\d+) short", short("batch_1000"), "batch 1000")
+    check(r"constant run is at 5 passes \((\d+) to (\d+)\)", short("constant", 5), "constant at 5")
+
+    # The claims in words.
+    def path(arm, s, key="F"):
+        return [L["arms"][arm][s][str(p)][key] for p in reads]
+
+    for s in seeds:
+        assert path("lr_decay", s) == sorted(path("lr_decay", s))       # closer every time
+        assert path("batch_1000", s) == sorted(path("batch_1000", s))   # still improving
+        down = path("rho_decay", s, "s2")                # away from SGPR's, every time
+        assert down == sorted(down, reverse=True)
+        assert down[0] < big["reference"][str(big["reference_steps"])]["s2"]
+    assert short("lr_decay", 10)[0] > short("constant", 10)[1]          # pays for it early
+    assert short("both_decay")[0] > short("lr_decay")[1]
+    assert short("lr_decay")[1] < short("constant", 5)[0]
+    closest = min(F_ref - r["F"] for arm in L["arms"].values()
+                  for runs in arm.values() for r in runs.values())
+    at = quoted(para, r"SGPR after (\d+) passes is still closer")
+    assert F_ref - big["reference"][at]["F"] < closest
+    assert min(int(p) for p, r in big["reference"].items()
+               if F_ref - r["F"] < closest) == int(at)
+    assert int(quoted(para, r"improving, but (\d+) of its passes")) == last
+    assert int(quoted(para, r"turn later than (\d+) passes")) == last
+
+    n, b = big["n"], L["batch"]
+    steps = last * n // b["batch_1000"]
+    assert int(quoted(para, r"only ([\d,]+) steps").replace(",", "")) == steps
+    assert int(quoted(para, r"recipe takes in (\d+),")) == steps * b["constant"] // n
+    spp = n // b["lr_decay"]
+    summed = sum(min(1.0, spp / t) for t in range(1, last * spp + 1)) / spp
+    assert_rounds_to(summed, quoted(para, r"add up to about ([\d.]+) passes"), "summed rate")
 
 
 # -- the instrument's own coverage -------------------------------------------

@@ -475,6 +475,29 @@ def test_the_loop_draws_full_batches_across_epochs():
     assert len(np.unique(np.concatenate(seen[:2]))) == 80     # no repeats in an epoch
 
 
+def test_train_takes_a_schedule_for_lr():
+    """A constant schedule is the constant, and lr_t multiplies step t alone."""
+    X, y = _data()
+    Z0 = np.linspace(-4, 4, 8).reshape(-1, 1)
+
+    def run(lr, steps=6):
+        path = []
+        svgp = SVGP(RBF(s2=0.8, l=1.2), Z=Z0, noise_var=0.1)
+        svgp.train(X, y, batch_size=24, steps=steps, lr=lr,
+                   rng=np.random.default_rng(3),
+                   callback=lambda t, vec, value: path.append(vec))
+        return np.array(path)
+
+    const = run(0.02)
+    np.testing.assert_array_equal(const, run(lambda t: 0.02))
+    # Freeze from step 4: the first three iterates are the constant run's and
+    # nothing but q(u) moves afterwards.
+    frozen = run(lambda t: 0.02 if t <= 3 else 0.0)
+    np.testing.assert_array_equal(frozen[:3], const[:3])
+    np.testing.assert_array_equal(frozen[3:], np.repeat(const[2:3], 3, axis=0))
+    assert np.max(np.abs(const[3:] - const[2])) > 1e-3
+
+
 def test_train_bad_arguments_raise():
     X, y = _data()
     svgp = SVGP(RBF(), Z=np.linspace(-4, 4, 5).reshape(-1, 1))

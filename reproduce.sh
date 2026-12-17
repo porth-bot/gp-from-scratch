@@ -3,18 +3,21 @@
 # Regenerate every figure in figures/ and every number in the README, end to
 # end, from a clean checkout.
 #
-#     ./reproduce.sh              # full suite, ~26 min (step 16 is ~11 of them)
+#     ./reproduce.sh              # full suite, about an hour (see below)
 #     PYTHON=/path/to/python ./reproduce.sh
 #
-# That number is measured, not estimated: 1537 s from a fresh clone on the
+# The last fully timed run was 1537 s (~26 min) from a fresh clone on the
 # pinned environment. Four steps are most of it -- 16 (sparse2d, 684 s), 3
 # (CO2, 322 s with four ML-II fits; it now runs eight), 13 (FITC, 40 fits,
 # 171 s), 17 (Laplace, 83 s); 18 (EP, ~30 s) and 19 (SVGP, ~10 min wall
 # clock on an M4, 180 s of CPU) were added after that run
 # -- against 229 s for the other thirteen experiments and 48 s for the tests
-# and mypy. The README quotes ~38 min, that run's ~28 plus step 19; Sec. 14 is the
+# and mypy. Steps 1 to 19 come to ~38 min, that run's ~28 plus step 19; Sec. 14 is the
 # section about why two runs of the same work disagree by that much, so take
 # either as an order of magnitude and neither as a property of the code.
+# The README's "about an hour" adds steps 20 and 21 to those ~38 min: 21 (15
+# runs in a 5-process pool) measured at 350 s, 20's SGPR reference at about
+# 700 s, and 20's six SVGP runs are an estimate.
 #
 # There is nothing to download and no cached state: the library is NumPy, the
 # only data file (data/co2_mm_mlo.txt, the Mauna Loa monthly record) is
@@ -99,6 +102,7 @@ step "17. Laplace: a likelihood that is not Gaussian"   experiments/laplace.py
 step "18. expectation propagation vs Laplace vs oracles" experiments/ep.py
 step "19. SVGP's full loop vs full-batch SGPR"          experiments/svgp.py
 step "20. the same loop at n = 200,000"                experiments/svgp_large_n.py
+step "21. which decay stops its drift (reads 20's log)" experiments/svgp_drift.py
 
 echo
 echo "=================================================================="

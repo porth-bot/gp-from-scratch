@@ -54,7 +54,10 @@ minibatching buys no n the collapsed bound cannot reach; what it buys in
 Hensman et al. is a hyperparameter step that does not wait for a full pass.
 ``train`` takes those steps; ``experiments/svgp.py`` measures it against
 full-batch SGPR at n = 4000, where a full pass is cheap, and
-``experiments/svgp_large_n.py`` at n = 200,000, where it is not.
+``experiments/svgp_large_n.py`` at n = 200,000, where it is not. There the
+constant-rate loop drifts off after about 10 passes, and
+``experiments/svgp_drift.py`` finds that decaying Adam's rate stops that over
+50 passes while decaying rho does not.
 
 Lambda stays positive definite along the way: every target is at least I, and
 a convex combination of positive definite matrices is positive definite.
@@ -423,7 +426,8 @@ class SVGP:
     # -- the full stochastic loop --------------------------------------------------
 
     def train(self, X: np.ndarray, y: np.ndarray, batch_size: int, steps: int,
-              lr: float = 0.01, rho: "Callable[[int], float] | float" = 0.1,
+              lr: "Callable[[int], float] | float" = 0.01,
+              rho: "Callable[[int], float] | float" = 0.1,
               optimize_Z: bool = True,
               rng: "np.random.Generator | None" = None,
               betas: "tuple[float, float]" = (0.9, 0.999), eps: float = 1e-8,
@@ -442,7 +446,8 @@ class SVGP:
 
         ``rho`` defaults to a constant 0.1 rather than ``fit``'s 1/t: once the
         hyperparameters move, old batch targets were computed under an old
-        kernel, and 1/t would keep averaging them in with equal weight.
+        kernel, and 1/t would keep averaging them in with equal weight. Both
+        ``lr`` and ``rho`` take a constant or a schedule of the step t, from 1.
 
         Returns the per-step values (the minibatch estimate of the bound
         before the Adam step) and leaves the model at the *last* iterate.
@@ -461,6 +466,7 @@ class SVGP:
             raise ValueError("steps must be at least 1")
         rng = np.random.default_rng() if rng is None else rng
         schedule = rho if callable(rho) else (lambda t, r=float(rho): r)
+        lr_at = lr if callable(lr) else (lambda t, a=float(lr): a)
         n_theta = int(self.kernel.theta.size)
         Z_shape = self.Z.shape
 
@@ -483,7 +489,7 @@ class SVGP:
             history.append(value)
             m1 = b1 * m1 + (1 - b1) * g
             m2 = b2 * m2 + (1 - b2) * g**2
-            vec = vec + lr * (m1 / (1 - b1**t)) / (np.sqrt(m2 / (1 - b2**t)) + eps)
+            vec = vec + lr_at(t) * (m1 / (1 - b1**t)) / (np.sqrt(m2 / (1 - b2**t)) + eps)
             self.kernel.theta = vec[:n_theta]
             self.noise_var = float(np.exp(vec[n_theta]))
             if optimize_Z:

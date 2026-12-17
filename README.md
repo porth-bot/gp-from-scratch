@@ -1407,7 +1407,7 @@ One command, from a clean clone:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # tests, mypy, then all 19 experiments: ~38 min total
+./reproduce.sh                  # tests, mypy, then all 21 experiments: about an hour
 ```
 
 `requirements.txt` pins the exact versions every committed figure and number was
@@ -1439,7 +1439,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 598 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 601 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1568,8 +1568,22 @@ monthly record), is committed, so there is nothing to download.
   with the lengthscale past SGPR's 1.65 at 0.92 to 1.35 and the signal
   variance at 0.32 to 0.94 against 2.71. Adam at 0.05 is never closer than
   108 nats. So counted in passes, SVGP buys a fast rough fit at large $n$,
-  not the optimum. Whether a decaying $\rho$ or a larger batch stops the
-  drift is not measured here.
+  not the optimum. **What stops the drift is decaying Adam's rate, not
+  decaying $\rho$.** [`experiments/svgp_drift.py`](experiments/svgp_drift.py)
+  continues the recipe to 50 passes and changes one setting at a time, each
+  decay being one untuned schedule (constant for a pass, then one over the
+  passes so far). Left constant, it is 295 to 409 nats short at 50 passes.
+  With Adam's rate decayed it is closer at every later read-out, and 25 to 43
+  short at 50; it pays for that early, at 113 to 153 short after 10 passes.
+  With $\rho$ decayed instead it is 129 to 182 short at 50, and the signal
+  variance goes the wrong way, to 0.075 to 0.093. Decaying both is slower
+  than decaying Adam's rate alone (223 to 266). A batch of 1000 is 212 to
+  226 short and still improving, but 50 of its passes are only 10,000 steps,
+  as many as the recipe takes in 5, so that arm stops before the point where
+  the recipe turned. The decayed run could still turn later than 50 passes:
+  its rates add up to about 4.9 passes at the constant one. It is closer than
+  the constant run is at 5 passes (100 to 167), so decay does more than slow
+  the clock, but SGPR after 100 passes is still closer than any of them.
   Deep or learned kernels are not here either, which is
   the other half of what modern sparse GPs do with $Z$.
 - **The sparse results now reach $d = 2$, and one of the questions this bullet
