@@ -169,7 +169,8 @@ The result worth reporting is still the one that *isn't* clean: **ML-II raises
 the in-sample evidence and extrapolates worse.** On the three-term kernel it
 prefers a *shorter* trend lengthscale (21 yr against the hand-set 40) that
 captures in-sample wiggle, and an RBF trend mean-reverts beyond its
-lengthscale, so the shorter one undershoots a decade of continued rise.
+lengthscale, so the shorter one undershoots a decade of continued rise. (That
+is this split. A second hold-out window, further down, does not reproduce it.)
 
 That diagnosis is a claim about mechanism, so it can be tested, and R&W's own
 CO₂ kernel supplies the test: it carries a fourth, medium-term term that this
@@ -242,8 +243,69 @@ both arms where it could: the failure was in the kernel family. What is left is
 calibration. Both quadratic fits still run 1.7 ppm low, which is most of their
 RMSE, and neither reaches the nominal 0.95 that the hand-set kernel does. Two
 caveats on the comparison itself. The curvature term was added after seeing the
-other arms run low on this hold-out, so it is not a blind test, and it is one
-11-year window. Its init was set from the training years and not tuned.
+other arms run low on this hold-out, so on this split it is not a blind test.
+Its init was set from the training years and not tuned.
+
+**The same seven fits on a second window, and the headline does not survive
+it.** Everything above is one hold-out.
+[`experiments/co2_second_window.py`](experiments/co2_second_window.py) rolls
+the split back by the hold-out's own length: fit on the 545 months before
+2003.6, forecast the 137 months from there to 2015. Kernels, inits and step
+counts are imported from `co2.py` unchanged, so none of them was chosen with
+these held-out months in view.
+
+| second window | LML: init → best | held-out RMSE | 95% coverage | trend $\ell$ |
+|---|---|---|---|---|
+| not optimized (hand-set) | - | 3.91 ppm | 0.40 | 40 yr |
+| trend + season + short | −136.4 → −133.4 | 3.80 ppm | 0.19 | 62 yr |
+| + RationalQuadratic | −141.8 → −121.0 | 2.57 ppm | 0.88 | 67 yr |
+| + RBF *(control)* | −141.4 → −127.0 | 2.52 ppm | 0.88 | 68 yr |
+| + Linear | −136.3 → −133.5 | 3.84 ppm | 0.20 | 55 yr |
+| + RQ + Linear | −141.6 → −120.5 | 2.89 ppm | 0.96 | 35 yr |
+| + Quadratic trend | −136.0 → −123.9 | **0.37 ppm** | 1.00 | 3 yr |
+| + RQ + Quadratic trend | −141.7 → **−116.8** | 0.38 ppm | 1.00 | 7 yr |
+
+The curvature term holds up, by more than on the split it was chosen on. Both
+quadratic fits forecast these eleven years to 0.37 and 0.38 ppm, against 3.91
+for the hand-set kernel and 2.52 for the best fit without the term. Their mean
+signed errors are −0.02 and −0.09 ppm, where every other row is between 2.07
+and 3.40 ppm low. The evidence puts the RationalQuadratic one first again, 3.7
+nats above the best fit without the term. Two smaller results carry over as
+well. An RBF in the medium-term slot forecasts as well as
+RationalQuadratic on 6.0 fewer nats of evidence. And the linear term widens the
+RationalQuadratic fit's band without helping its forecast: the sd goes from
+1.44 to 1.65 ppm and coverage from 0.88 to 0.96, while the RMSE gets worse.
+
+What does not carry over is the result this section led with. **On this window
+ML-II does not lose to the hand-set kernel.** All seven optimized rows are
+below its 3.91 ppm, the three-term kernel among them at 3.80, with a trend
+lengthscale that grows to 62 yr here where it shrank to 21 on the 2015 split.
+The hand-set kernel's 0.97 coverage belonged to that split too: here it is
+0.40, with the same predictive sd (1.65 against 1.63 ppm) around a forecast
+that is 3.4 ppm low. So "ML-II raises the evidence and extrapolates worse" is a
+statement about one split. What both splits support is narrower: every kernel
+here whose trend cannot accelerate forecasts low, optimized or not, and the
+two that can are the best two rows of both tables.
+
+Calibration changes sign. The quadratic fits covered 0.78 and 0.84 of the
+first hold-out and cover all of this one, with a predictive sd 3.5 and 3.7
+times their RMSE. One band too narrow and one too wide is not evidence of a
+calibrated band, and two windows cannot say which is typical.
+
+Convergence was checked for the three arms where it could matter, with the
+script's `--steps` flag (these reruns are not logged). Run to 5000 steps, the
+three-term quadratic fit does not move. The RationalQuadratic one arrives late
+(its last quarter is worth 0.60 nats) but has arrived: 6000 steps add 0.014
+nats, and it reads 0.38 ppm and 1.00 either way. RQ + Linear at 2000 steps
+gains 0.04 nats and reads 2.86 ppm with 0.97 coverage. The other four arms
+gain under 0.004 nats in their last quarter and were not rerun.
+
+This is not an independent test. Its training record is a prefix of the first
+one's, and its held-out months are months the first split trained on. That
+matters in one place: the curvature term's init, a prior sd of 0.02 ppm/yr² on
+the parabola's coefficient, was set from the first split's training years,
+which include these months. ML-II moves it to 0.012 on both splits. And the
+decision to add a curvature term at all was made knowing the whole record.
 
 The forecast at the top of this README is that model, the RationalQuadratic
 composite with the line and the curvature term, refit on all 819 months. It
@@ -254,10 +316,12 @@ over the twelve months of 2039 the new fit forecasts 465.3 ppm and the old one
 461.1, against 428.1 over the last twelve observed months. The 95% band changes
 more than the mean does, from ±8.0 ppm to ±3.2. (Run to 5000 steps instead of
 2000, the fit gains 0.02 nats, the mean moves 0.03 ppm and the band reads
-±3.3.) Read that band with the hold-out in mind: the same kernel covered 84%
-of held-out points there, not 95%, and ran 1.7 ppm low, so ±3.2 is more likely
-too narrow than too wide. A parabola is also a strong assumption thirteen years
-out, and nothing here tests it past 2026.
+±3.3.) Read that band with both hold-outs in mind: the same kernel covered 84%
+of held-out points on the 2015 split, not 95%, and ran 1.7 ppm low, and on the
+2003 split it covered all of them with a band several times its error. So ±3.2
+is not a calibrated band, and the two splits disagree about which way it is
+off. A parabola is also a strong assumption thirteen years out, and nothing
+here tests it past 2026.
 
 #### Building that kernel, step by step
 
@@ -1407,7 +1471,7 @@ One command, from a clean clone:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # tests, mypy, then all 21 experiments: about an hour
+./reproduce.sh                  # tests, mypy, then all 22 experiments: about an hour
 ```
 
 `requirements.txt` pins the exact versions every committed figure and number was
@@ -1439,12 +1503,13 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 601 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 615 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
 python validate.py              # ~3 s
 python co2.py                   # ~10 min (nine ML-II fits; --steps 2000 for the convergence check)
+python co2_second_window.py     # ~7 min (the same seven hold-out fits, split rolled back to 2003.6)
 python ntk_experiments.py       # ~5 s
 python sklearn_parity.py        # ~1 s  (parity + speed vs scikit-learn)
 python heteroscedastic.py       # ~1 s  (two-stage input-dependent noise)
@@ -1605,19 +1670,28 @@ monthly record), is committed, so there is nothing to download.
   ML-II has to be run on an exact GP (or a subset) first and the map built at
   those values; §8.6 of the theory doc sketches the reparameterization that
   would make the map differentiable in $\ell$.
-- **ML-II extrapolates the CO₂ series worse than the hand-set kernel unless the
-  trend can accelerate, and its error bars are short even then.**
-  A medium-term term takes the mean-reversion pressure off the trend and the
+- **On the 2015 split ML-II extrapolates the CO₂ series worse than the
+  hand-set kernel unless the trend can accelerate, and its error bars are
+  short even then. On a second split it does not lose, and the error bars are
+  long.**
+  On the 2015 split, a medium-term term takes the mean-reversion pressure off the trend and the
   hold-out RMSE falls 2.5×, but
   the fit still covers 32% of held-out points in a nominal 95% band (§2).
   A linear term lifts that coverage to 47% by widening the band and leaves the
   RMSE where it was. A curvature term on top is what moves the forecast: 1.88
   ppm against the hand-set 2.46, with 84% coverage, still under nominal. That
   term was added after seeing the other fits run low on the same hold-out, so
-  it is not a blind test, and the hold-out is one 11-year window. The headline
-  figure uses that kernel, and its ±3.2 ppm band for 2039 inherits the
-  under-coverage. Still untried: selecting on predictive score rather than
-  evidence, and a second hold-out window.
+  it is not a blind test there. Rolled back one window (fit before 2003.6,
+  forecast to 2015, nothing re-chosen), the two curvature fits are again the
+  best, at 0.37 and 0.38 ppm against the hand-set 3.91, but they cover every
+  held-out point where the first split had them under nominal, and the
+  hand-set kernel's 97% coverage falls to 40%. So the curvature term is
+  supported twice and no band here is calibrated: the headline figure's ±3.2
+  ppm for 2039 comes from a kernel that was too narrow on one split and too
+  wide on the other. The two splits share most of their training data, so
+  they are not two independent tests. Still untried: selecting on predictive
+  score rather than evidence, and a rolling-origin evaluation with more than
+  two origins.
 - **Non-Gaussian likelihoods reach as far as Laplace and no further.** §16 adds
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it
@@ -1626,11 +1700,12 @@ monthly record), is committed, so there is nothing to download.
   nats at $s^2=0.25$ and 0.173 at $s^2=64$, while eight-fold more data moves it
   1.4×. ML-II is no longer restricted to a grid: the evidence gradient, implicit
   term and all, is implemented and finite-difference checked (theory §10.5),
-  but two things still stop there, and one new one. **Expectation propagation
-  (§17) has no evidence gradient yet**, so ML-II still goes through Laplace,
-  and EP's own evidence is 0.127 nats low at $s^2=64$ by two independent
-  oracles, so a better approximation of the same Gaussian form does not close
-  that gap. And **the oracle that measures all of it runs
+  but three things still stop there. **Expectation propagation (§17) does not
+  close the evidence gap.** It has its own evidence gradient now, and ML-II
+  through it lands 0.014 nats of true evidence above ML-II through Laplace
+  with flipped labels, but EP's evidence is still 0.127 nats low at $s^2=64$
+  by two independent oracles, so a better approximation of the same Gaussian
+  form does not close that gap. And **the oracle that measures all of it runs
   out before the method does**: prior importance sampling has an effective
   sample size that falls 166× between $n=4$ and $n=32$, so nothing above
   $n \approx 32$ is checked against an exact answer at all. And **the gradient

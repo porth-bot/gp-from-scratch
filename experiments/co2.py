@@ -30,7 +30,9 @@ SHORTENING the trend lengthscale, and an RBF trend mean-reverts beyond its
 lengthscale, so it undershoots an 11-year continued rise. R&W's own CO2 kernel
 carries a fourth, medium-term term that this one lacked, which is what would
 let the trend stay long. So the diagnosis is testable, and five composites are
-fitted here rather than one:
+fitted here rather than one. (The negative result is this split's:
+``co2_second_window.py`` rolls the split back 11 years with everything else
+unchanged, and there ML-II does not forecast worse than the hand-set kernel.)
 
     base   trend + seasonal + short                    (what the repo shipped)
     rq     trend + seasonal + RationalQuadratic + short (R&W's remedy)

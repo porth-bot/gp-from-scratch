@@ -18,6 +18,7 @@
 # The README's "about an hour" adds steps 20 and 21 to those ~38 min: 21 (15
 # runs in a 5-process pool) measured at 350 s, 20's SGPR reference at about
 # 700 s, and 20's six SVGP runs are an estimate.
+# Step 22 (seven ML-II fits on n = 545) measured at 422 s on its own.
 #
 # There is nothing to download and no cached state: the library is NumPy, the
 # only data file (data/co2_mm_mlo.txt, the Mauna Loa monthly record) is
@@ -103,6 +104,7 @@ step "18. expectation propagation vs Laplace vs oracles" experiments/ep.py
 step "19. SVGP's full loop vs full-batch SGPR"          experiments/svgp.py
 step "20. the same loop at n = 200,000"                experiments/svgp_large_n.py
 step "21. which decay stops its drift (reads 20's log)" experiments/svgp_drift.py
+step "22. CO2 again, split rolled back one window"      experiments/co2_second_window.py
 
 echo
 echo "=================================================================="

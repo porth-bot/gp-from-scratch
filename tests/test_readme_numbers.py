@@ -112,6 +112,9 @@ INSTRUMENTED = {
 # Logs that back a Limitations bullet rather than a result section.
 LIMITATIONS_ONLY = {"svgp", "svgp_large_n", "svgp_drift"}
 
+# Second logs behind a section that INSTRUMENTED already counts once.
+SECOND_LOGS = {"co2_second_window": "2."}
+
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
 NOT_YET = [
@@ -471,9 +474,15 @@ def test_section_2_the_quadratic_trend_arms():
     assert (f["rq"]["half_width"] - f["rq_quad"]["half_width"]
             > f["rq_quad"]["mean"] - f["rq"]["mean"] > 0)
     cov, low, again = quoted(
-        body, r"covered (\d+)%\s+of held-out points there, not\s+95%, "
-              r"and ran ([\d.]+) ppm low, so ±([\d.]+) is\s+more")
+        body, r"covered (\d+)%\s+of held-out points on the 2015 split, not\s+95%, "
+              r"and ran ([\d.]+) ppm low, and on the\s+2003 split it covered "
+              r"all of them with a band several times its error\. "
+              r"So ±([\d.]+)\s+is not a calibrated band")
     assert again == hw_new
+    second = log("co2_second_window")
+    hero2 = second["arms"]["rq_quad"]
+    assert int(second["start"]) == 2003 and hero2["cover"] == 1.0
+    assert hero2["mean_sd"] > 3 * hero2["rmse"]              # "several times"
     assert_rounds_to(100 * rqq["cover"], cov, "Sec. 2 hero model's hold-out coverage")
     assert_rounds_to(rqq["bias"], low, "Sec. 2 hero model's hold-out bias")
     lim = README.split("## Limitations")[1].split("\n## ")[0]
@@ -484,7 +493,7 @@ def test_section_2_the_quadratic_trend_arms():
     assert_rounds_to(ref["rmse"], lim_hand, "Limitations hand-set RMSE")
     assert_rounds_to(100 * rqq["cover"], lim_cov, "Limitations coverage, RQ + quadratic")
     assert_rounds_to(f["rq_quad"]["half_width"],
-                     quoted(lim, r"its ±([\d.]+) ppm band for 2039"),
+                     quoted(lim, r"figure's ±([\d.]+)\s+ppm for 2039"),
                      "Limitations 2039 half-width")
 
 
@@ -529,6 +538,184 @@ def test_section_2_kernel_walkthrough_readings():
                      "Sec. 2 RQ init at twenty years")
     assert_rounds_to(w["medium_rbf_log"], quoted(body, r"\$e\^\{(-\d+)\}\$"),
                      "Sec. 2 RBF log-share at twenty years")
+
+
+# -- Sec. 2, second hold-out window (experiments/co2_second_window.py) -------
+
+CO2_SECOND_ROWS = (
+    ("trend + season + short", "base"),
+    ("+ RationalQuadratic", "rq"),
+    ("+ RBF", "rbf"),
+    ("+ Linear", "base_lin"),
+    ("+ RQ + Linear", "rq_lin"),
+    ("+ Quadratic trend", "base_quad"),
+    ("+ RQ + Quadratic trend", "rq_quad"),
+)
+NO_CURVATURE = ("base", "rq", "rbf", "base_lin", "rq_lin")
+
+
+def second_window_text() -> str:
+    """Sec. 2 from the second-window paragraph to the end of its caveats."""
+    body = section("2.")
+    start = body.index("**The same seven fits on a second window")
+    return body[start:body.index("The forecast at the top of this README")]
+
+
+def test_section_2_second_window_is_the_first_one_rolled_back():
+    c, w = log("co2"), log("co2_second_window")
+    assert w["end"] == 2015.0 and w["horizon"] == c["horizon"]
+    assert w["start"] == w["end"] - w["horizon"]
+    assert w["n_train"] + w["n_test"] == c["n_train"]
+    text = second_window_text()
+    months, start = quoted(text, r"fit on the (\d+) months before\s+([\d.]+),")
+    assert int(months) == w["n_train"]
+    assert_rounds_to(w["start"], start, "second window start")
+    n_test, end = quoted(text, r"forecast the (\d+) months from there to (\d+)\.")
+    assert int(n_test) == w["n_test"] and float(end) == w["end"]
+    # Same step counts as the first window's arms, which is the claim
+    # "step counts are imported unchanged".
+    for arm, a in w["arms"].items():
+        assert a["steps"] == c["arms"][arm]["steps"], arm
+
+
+def test_section_2_second_window_hand_set_row():
+    ref = log("co2_second_window")["handset"]
+    _, lml, rmse, cover, trend = cells(second_window_text(), "not optimized")
+    assert lml == "-"
+    assert_rounds_to(ref["rmse"], unit(rmse, "ppm"), "second window hand-set RMSE")
+    assert_rounds_to(ref["cover"], cover, "second window hand-set coverage")
+    assert trend == cells(section("2."), "hand-set init")[4]
+
+
+@pytest.mark.parametrize("row, arm", CO2_SECOND_ROWS)
+def test_section_2_second_window_ml_ii_rows(row, arm):
+    a = log("co2_second_window")["arms"][arm]
+    _, lml, rmse, cover, trend = cells(second_window_text(), row)
+    init, best = (x.strip() for x in lml.split("→"))
+    assert_rounds_to(a["lml0"], init, f"second window {arm} initial LML")
+    assert_rounds_to(a["lml"], best, f"second window {arm} best LML")
+    assert_rounds_to(a["rmse"], unit(rmse, "ppm"), f"second window {arm} RMSE")
+    assert_rounds_to(a["cover"], cover, f"second window {arm} coverage")
+    assert_rounds_to(a["trend_l"], unit(trend, "yr"), f"second window {arm} trend l")
+
+
+def test_section_2_second_window_what_carries_over():
+    w = log("co2_second_window")
+    arms, ref = w["arms"], w["handset"]
+    bq, rqq, rq, rbf, rl = (arms[k] for k in
+                            ("base_quad", "rq_quad", "rq", "rbf", "rq_lin"))
+    text = second_window_text()
+    lo, hi, hand, best = quoted(
+        text, r"to ([\d.]+) and ([\d.]+) ppm, against ([\d.]+)\s+for the "
+              r"hand-set kernel and ([\d.]+) for the best fit without")
+    assert_rounds_to(bq["rmse"], lo, "second window quadratic RMSE")
+    assert_rounds_to(rqq["rmse"], hi, "second window RQ + quadratic RMSE")
+    assert_rounds_to(ref["rmse"], hand, "second window hand-set RMSE")
+    assert_rounds_to(min(arms[k]["rmse"] for k in NO_CURVATURE), best,
+                     "second window best RMSE without curvature")
+    b1, b2 = quoted(text, r"signed errors are −([\d.]+) and −([\d.]+) ppm")
+    assert_rounds_to(-bq["bias"], b1, "second window quadratic bias")
+    assert_rounds_to(-rqq["bias"], b2, "second window RQ + quadratic bias")
+    others = [ref["bias"]] + [arms[k]["bias"] for k in NO_CURVATURE]
+    lo, hi = quoted(text, r"every other row is between ([\d.]+)\s+and ([\d.]+) ppm low")
+    assert_rounds_to(min(others), lo, "second window smallest low bias")
+    assert_rounds_to(max(others), hi, "second window largest low bias")
+    # "The evidence puts the RationalQuadratic one first again": on both logs.
+    for c in (w, log("co2")):
+        assert max(c["arms"], key=lambda k: c["arms"][k]["lml"]) == "rq_quad"
+    assert_rounds_to(rqq["lml"] - max(arms[k]["lml"] for k in NO_CURVATURE),
+                     quoted(text, r"first again, ([\d.]+)\s+nats above"),
+                     "second window evidence margin")
+    assert_rounds_to(rq["lml"] - rbf["lml"],
+                     quoted(text, r"RationalQuadratic on ([\d.]+) fewer nats"),
+                     "second window RQ over RBF evidence")
+    assert abs(rbf["rmse"] - rq["rmse"]) < 0.03 * rq["rmse"]   # "as well as"
+    sd0, sd1, c0, c1 = quoted(
+        text, r"the sd goes from\s+([\d.]+) to ([\d.]+) ppm and coverage "
+              r"from ([\d.]+) to ([\d.]+),")
+    assert_rounds_to(rq["mean_sd"], sd0, "second window RQ sd")
+    assert_rounds_to(rl["mean_sd"], sd1, "second window RQ + Linear sd")
+    assert_rounds_to(rq["cover"], c0, "second window RQ coverage")
+    assert_rounds_to(rl["cover"], c1, "second window RQ + Linear coverage")
+    assert rl["rmse"] > rq["rmse"]                          # "gets worse"
+
+
+def test_section_2_second_window_what_does_not_carry_over():
+    c, w = log("co2"), log("co2_second_window")
+    arms, ref = w["arms"], w["handset"]
+    text = second_window_text()
+    # "All seven optimized rows are below its 3.91 ppm"; on the first split
+    # the opposite held for every arm without a curvature term.
+    hand, base = quoted(text, r"below its ([\d.]+) ppm, the three-term kernel "
+                              r"among them at ([\d.]+),")
+    assert SPELLED[quoted(text, r"All (\w+) optimized rows").lower()] == len(arms)
+    assert all(a["rmse"] < ref["rmse"] for a in arms.values())
+    assert all(c["arms"][k]["rmse"] > c["handset"]["rmse"] for k in NO_CURVATURE)
+    assert_rounds_to(ref["rmse"], hand, "second window hand-set RMSE")
+    assert_rounds_to(arms["base"]["rmse"], base, "second window base RMSE")
+    here, there = quoted(text, r"grows to (\d+) yr here where it shrank to (\d+)")
+    assert_rounds_to(arms["base"]["trend_l"], here, "second window base trend l")
+    assert_rounds_to(c["arms"]["base"]["trend_l"], there, "first window base trend l")
+    first_cov, cov, sd, sd_first, low = quoted(
+        text, r"kernel's ([\d.]+) coverage belonged to that split too: here "
+              r"it is\s+([\d.]+), with the same predictive sd \(([\d.]+) "
+              r"against ([\d.]+) ppm\) around a forecast\s+that is ([\d.]+) ppm low")
+    assert_rounds_to(c["handset"]["cover"], first_cov, "first window hand-set coverage")
+    assert_rounds_to(ref["cover"], cov, "second window hand-set coverage")
+    assert_rounds_to(ref["mean_sd"], sd, "second window hand-set sd")
+    assert_rounds_to(c["handset"]["mean_sd"], sd_first, "first window hand-set sd")
+    assert_rounds_to(ref["bias"], low, "second window hand-set bias")
+    # "every kernel here whose trend cannot accelerate forecasts low ... and
+    # the two that can are the best two rows of both tables".
+    for d in (c, w):
+        assert d["handset"]["bias"] > 0
+        assert all(d["arms"][k]["bias"] > 0 for k in NO_CURVATURE)
+        worst_quad = max(d["arms"][k]["rmse"] for k in ("base_quad", "rq_quad"))
+        assert worst_quad < d["handset"]["rmse"]
+        assert worst_quad < min(d["arms"][k]["rmse"] for k in NO_CURVATURE)
+
+
+def test_section_2_second_window_calibration_and_convergence():
+    c, w = log("co2"), log("co2_second_window")
+    arms = w["arms"]
+    bq, rqq = arms["base_quad"], arms["rq_quad"]
+    text = second_window_text()
+    c1, c2 = quoted(text, r"quadratic fits covered ([\d.]+) and ([\d.]+) of the")
+    assert_rounds_to(c["arms"]["base_quad"]["cover"], c1, "first window quadratic coverage")
+    assert_rounds_to(c["arms"]["rq_quad"]["cover"], c2, "first window RQ + quadratic coverage")
+    assert bq["cover"] == rqq["cover"] == 1.0               # "cover all of this one"
+    r1, r2 = quoted(text, r"predictive sd ([\d.]+) and ([\d.]+)\s+times their RMSE")
+    assert_rounds_to(bq["mean_sd"] / bq["rmse"], r1, "second window quadratic sd / RMSE")
+    assert_rounds_to(rqq["mean_sd"] / rqq["rmse"], r2, "second window RQ + quadratic sd / RMSE")
+    assert_rounds_to(rqq["last_quarter"],
+                     quoted(text, r"last quarter is worth ([\d.]+) nats"),
+                     "second window RQ + quadratic last quarter")
+    rest = [arms[k]["last_quarter"] for k in ("base", "rq", "rbf", "base_lin")]
+    bound = float(quoted(text, r"arms\s+gain under ([\d.]+) nats"))
+    assert bound - 0.001 < max(rest) < bound   # a bound, and not a loose one
+    # The fitted prior sd on the parabola's coefficient, last slot of theta.
+    fitted = quoted(text, r"ML-II moves it to ([\d.]+) on both splits")
+    for d in (c, w):
+        for k in ("base_quad", "rq_quad"):
+            assert_rounds_to(math.sqrt(d["arms"][k]["theta"][-1]), fitted,
+                             f"fitted curvature sd, {k}")
+
+
+def test_limitations_co2_bullet_quotes_the_second_window():
+    c, w = log("co2"), log("co2_second_window")
+    lim = README.split("## Limitations / next")[1].split("## References")[0]
+    r1, r2, hand = quoted(lim, r"best, at ([\d.]+) and ([\d.]+) ppm against "
+                               r"the hand-set ([\d.]+),")
+    assert_rounds_to(w["arms"]["base_quad"]["rmse"], r1, "Limitations quadratic RMSE")
+    assert_rounds_to(w["arms"]["rq_quad"]["rmse"], r2, "Limitations RQ + quadratic RMSE")
+    assert_rounds_to(w["handset"]["rmse"], hand, "Limitations hand-set RMSE")
+    first, second = quoted(lim, r"hand-set kernel's (\d+)% coverage falls to (\d+)%")
+    assert_rounds_to(100 * c["handset"]["cover"], first, "Limitations first coverage")
+    assert_rounds_to(100 * w["handset"]["cover"], second, "Limitations second coverage")
+    assert_rounds_to(w["start"], quoted(lim, r"fit before ([\d.]+),"),
+                     "Limitations second window start")
+    # "too narrow on one split and too wide on the other", for the headline kernel.
+    assert c["arms"]["rq_quad"]["cover"] < 0.95 < w["arms"]["rq_quad"]["cover"]
 
 
 # -- Sec. 3: wide networks are GPs (experiments/ntk_experiments.py) --------
@@ -2865,7 +3052,7 @@ def test_limitations_what_stops_the_svgp_drift():
 
 def test_every_committed_log_is_checked_by_this_file():
     on_disk = {p.stem for p in LOGS.glob("*.json")} if LOGS.exists() else set()
-    unchecked = on_disk - set(INSTRUMENTED) - LIMITATIONS_ONLY
+    unchecked = on_disk - set(INSTRUMENTED) - LIMITATIONS_ONLY - set(SECOND_LOGS)
     assert not unchecked, (
         f"logs/{sorted(unchecked)} are committed but no test here reads them, "
         "so writing them bought nothing"
@@ -2913,7 +3100,7 @@ def test_the_coverage_this_file_claims_is_the_coverage_it_has():
 
 
 def test_the_instrumented_sections_name_the_scripts_that_write_their_logs():
-    for stem, number in INSTRUMENTED.items():
+    for stem, number in {**INSTRUMENTED, **SECOND_LOGS}.items():
         assert f"experiments/{stem}.py" in section(number), (
             f"§{number} no longer names experiments/{stem}.py, but "
             f"logs/{stem}.json is checked against it"
