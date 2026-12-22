@@ -170,7 +170,8 @@ the in-sample evidence and extrapolates worse.** On the three-term kernel it
 prefers a *shorter* trend lengthscale (21 yr against the hand-set 40) that
 captures in-sample wiggle, and an RBF trend mean-reverts beyond its
 lengthscale, so the shorter one undershoots a decade of continued rise. (That
-is this split. A second hold-out window, further down, does not reproduce it.)
+is this split. Of the seven forecast origins tried further down, five
+reproduce it and two do not.)
 
 That diagnosis is a claim about mechanism, so it can be tested, and R&W's own
 CO₂ kernel supplies the test: it carries a fourth, medium-term term that this
@@ -283,14 +284,16 @@ lengthscale that grows to 62 yr here where it shrank to 21 on the 2015 split.
 The hand-set kernel's 0.97 coverage belonged to that split too: here it is
 0.40, with the same predictive sd (1.65 against 1.63 ppm) around a forecast
 that is 3.4 ppm low. So "ML-II raises the evidence and extrapolates worse" is a
-statement about one split. What both splits support is narrower: every kernel
+statement about one split of these two (the seven origins below side with it
+five times). What both splits support is narrower: every kernel
 here whose trend cannot accelerate forecasts low, optimized or not, and the
 two that can are the best two rows of both tables.
 
 Calibration changes sign. The quadratic fits covered 0.78 and 0.84 of the
 first hold-out and cover all of this one, with a predictive sd 3.5 and 3.7
 times their RMSE. One band too narrow and one too wide is not evidence of a
-calibrated band, and two windows cannot say which is typical.
+calibrated band, and two windows cannot say which is typical. Seven origins,
+below, say too narrow more often.
 
 Convergence was checked for the three arms where it could matter, with the
 script's `--steps` flag (these reruns are not logged). Run to 5000 steps, the
@@ -298,7 +301,9 @@ three-term quadratic fit does not move. The RationalQuadratic one arrives late
 (its last quarter is worth 0.60 nats) but has arrived: 6000 steps add 0.014
 nats, and it reads 0.38 ppm and 1.00 either way. RQ + Linear at 2000 steps
 gains 0.04 nats and reads 2.86 ppm with 0.97 coverage. The other four arms
-gain under 0.004 nats in their last quarter and were not rerun.
+gain under 0.004 nats in their last quarter and were not rerun here. For the
+RationalQuadratic one that was a mistake: at 2000 steps, in the run below, it
+reads 2.52 ppm and 0.93.
 
 This is not an independent test. Its training record is a prefix of the first
 one's, and its held-out months are months the first split trained on. That
@@ -306,6 +311,74 @@ matters in one place: the curvature term's init, a prior sd of 0.02 ppm/yr² on
 the parabola's coefficient, was set from the first split's training years,
 which include these months. ML-II moves it to 0.012 on both splits. And the
 decision to add a curvature term at all was made knowing the whole record.
+
+**Seven forecast origins, and the curvature term has a failure of its own.**
+[`experiments/co2_rolling.py`](experiments/co2_rolling.py) steps the split back
+from 2015 by half the horizon at a time, to 1980.9, refitting on everything
+before each origin and scoring the next 11.4 years. The first and third rows
+are the two splits above, refitted. Cells are held-out RMSE in ppm, coverage of
+the 95% band in parentheses; the growth column is the slope of the record over
+the 11.4 years before the origin and over the held-out years, in ppm/yr.
+
+| forecast from | growth: before → held out | hand-set | three-term | + RQ | + Quad | + RQ + Quad |
+|---|---|---|---|---|---|---|
+| 2015.0 | 2.07 → 2.54 | 2.46 (0.97) | 8.05 (0.09) | 3.19 (0.35) | 1.94 (0.78) | **1.88** (0.84) |
+| 2009.3 | 1.96 → 2.43 | 2.79 (0.94) | 8.93 (0.39) | 3.14 (0.59) | 1.51 (0.99) | **1.35** (0.99) |
+| 2003.6 | 1.78 → 2.07 | 3.91 (0.40) | 3.80 (0.19) | 2.52 (0.93) | **0.37** (1.00) | 0.38 (1.00) |
+| 1997.9 | 1.38 → 1.96 | 5.89 (0.20) | 6.96 (0.03) | 6.16 (0.03) | **3.92** (0.10) | 4.13 (0.16) |
+| 1992.2 | 1.60 → 1.78 | 1.17 (0.97) | 2.60 (0.62) | 2.50 (0.79) | 1.76 (0.81) | **1.17** (0.85) |
+| 1986.6 | 1.55 → 1.38 | **0.84** (0.99) | 1.52 (0.83) | 1.19 (0.97) | 3.24 (0.38) | 3.06 (0.43) |
+| 1980.9 | 1.26 → 1.60 | 0.99 (1.00) | **0.50** (1.00) | 0.69 (1.00) | 0.86 (0.93) | 0.88 (0.99) |
+
+| over the origins | hand-set | three-term | + RQ | + Quad | + RQ + Quad |
+|---|---|---|---|---|---|
+| mean RMSE, all seven (ppm) | 2.58 | 4.62 | 2.77 | 1.94 | 1.84 |
+| mean RMSE, four disjoint (ppm) | 2.13 | 3.74 | 2.23 | 1.23 | 1.08 |
+| worst RMSE (ppm) | 5.89 | 8.93 | 6.16 | 3.92 | 4.13 |
+| mean coverage, all seven | 0.78 | 0.45 | 0.67 | 0.71 | 0.75 |
+| mean log density, all seven | −2.59 | −4.72 | −3.14 | −3.47 | −2.77 |
+| mean log density, four disjoint | −2.22 | −3.50 | −2.26 | −1.67 | −1.59 |
+
+On average the curvature term still wins. The RationalQuadratic composite with
+it has the lowest mean RMSE, 1.84 ppm against 2.58 for the hand-set kernel, and
+is at or below the hand-set kernel at six origins of seven (at 1992.2 the two
+tie). But at 1986.6 both quadratic fits are the worst rows, 3.24 and 3.06 ppm
+against the hand-set 0.84, forecasting 2.5 and 2.3 ppm too high with coverage
+0.38 and 0.43. It is the one origin of the seven after which the growth rate
+fell, 1.55 to 1.38 ppm/yr. A parabola fitted to a record that had been speeding
+up keeps speeding up, which is the likely reason. So the two splits above, both
+followed by faster growth, were the kind this term is good at.
+
+That one miss is enough to change the ranking under a score that reads the
+error bars. Averaged over all seven origins the held-out log predictive density
+puts the hand-set kernel first, −2.59 against −2.77 per month, because the
+quadratic fit scores −7.31 at 1986.6. Over the four origins whose held-out
+windows do not overlap (which leave 1986.6 out) the order is the other way
+round, −1.59 against −2.22. Seven overlapping windows do not settle that.
+
+The section's first result comes back in part. Without the curvature term,
+ML-II raises the evidence and forecasts worse than the hand-set kernel at five
+origins of seven, for the three-term kernel and for the RationalQuadratic one
+alike. The two exceptions are the same for both, 2003.6 and 1980.9, so the
+second window above was one of the unusual ones. Nor is the evidence a guide to
+which fit to trust: it ranks the RationalQuadratic composite with curvature
+first at all seven origins, and that fit has the lowest RMSE of the four at
+three.
+
+No band here is calibrated. The best mean coverage is the hand-set kernel's
+0.78, and the kernel in the headline figure averages 0.75, from 0.16 at 1997.9
+to 1.00 at 2003.6. At 1997.9 growth went from 1.38 to 1.96 ppm/yr and every
+kernel ran at least 3.5 ppm low.
+
+Two notes on the run. The RationalQuadratic arm gets 2000 Adam steps here
+instead of 800. At the two splits above that moves its RMSE by at most 0.05 ppm
+and its coverage from 0.32 to 0.35 and from 0.88 to 0.93. On shorter records it
+matters more: at 1992.2 it reads 1.33 ppm at step 800 and 2.50 at 2000, for
+0.46 nats, so the shorter run would have flattered it (that comparison is not
+logged). And the origins are not independent: the training records are nested,
+neighboring held-out windows overlap by half, and the hand-set values and the
+curvature term's init were chosen knowing years that the early origins hold
+out.
 
 The forecast at the top of this README is that model, the RationalQuadratic
 composite with the line and the curvature term, refit on all 819 months. It
@@ -319,9 +392,9 @@ more than the mean does, from ±8.0 ppm to ±3.2. (Run to 5000 steps instead of
 ±3.3.) Read that band with both hold-outs in mind: the same kernel covered 84%
 of held-out points on the 2015 split, not 95%, and ran 1.7 ppm low, and on the
 2003 split it covered all of them with a band several times its error. So ±3.2
-is not a calibrated band, and the two splits disagree about which way it is
-off. A parabola is also a strong assumption thirteen years out, and nothing
-here tests it past 2026.
+is not a calibrated band. Over the seven origins its kernel averages 0.75
+coverage, so too narrow is the likelier error. A parabola is also a strong
+assumption thirteen years out, and nothing here tests it past 2026.
 
 #### Building that kernel, step by step
 
@@ -1471,7 +1544,7 @@ One command, from a clean clone:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # tests, mypy, then all 22 experiments: about an hour
+./reproduce.sh                  # tests, mypy, then all 23 experiments: over an hour
 ```
 
 `requirements.txt` pins the exact versions every committed figure and number was
@@ -1503,13 +1576,14 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 615 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 636 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
 python validate.py              # ~3 s
 python co2.py                   # ~10 min (nine ML-II fits; --steps 2000 for the convergence check)
 python co2_second_window.py     # ~7 min (the same seven hold-out fits, split rolled back to 2003.6)
+python co2_rolling.py           # ~8 min (seven forecast origins, 28 fits in a process pool)
 python ntk_experiments.py       # ~5 s
 python sklearn_parity.py        # ~1 s  (parity + speed vs scikit-learn)
 python heteroscedastic.py       # ~1 s  (two-stage input-dependent noise)
@@ -1689,9 +1763,12 @@ monthly record), is committed, so there is nothing to download.
   supported twice and no band here is calibrated: the headline figure's ±3.2
   ppm for 2039 comes from a kernel that was too narrow on one split and too
   wide on the other. The two splits share most of their training data, so
-  they are not two independent tests. Still untried: selecting on predictive
-  score rather than evidence, and a rolling-origin evaluation with more than
-  two origins.
+  they are not two independent tests. Over seven forecast origins (1980.9 to
+  2015) the curvature composite has the lowest mean RMSE, 1.84 ppm against the
+  hand-set 2.58, and averages 75% coverage. It fails at the one origin after
+  which growth slowed (3.06 ppm against 0.84 at 1986.6), and that is enough to
+  put it behind the hand-set kernel on mean log predictive density. Still
+  untried: choosing the kernel by predictive score rather than evidence.
 - **Non-Gaussian likelihoods reach as far as Laplace and no further.** §16 adds
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it

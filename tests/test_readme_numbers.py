@@ -113,7 +113,7 @@ INSTRUMENTED = {
 LIMITATIONS_ONLY = {"svgp", "svgp_large_n", "svgp_drift"}
 
 # Second logs behind a section that INSTRUMENTED already counts once.
-SECOND_LOGS = {"co2_second_window": "2."}
+SECOND_LOGS = {"co2_second_window": "2.", "co2_rolling": "2."}
 
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
@@ -558,7 +558,7 @@ def second_window_text() -> str:
     """Sec. 2 from the second-window paragraph to the end of its caveats."""
     body = section("2.")
     start = body.index("**The same seven fits on a second window")
-    return body[start:body.index("The forecast at the top of this README")]
+    return body[start:body.index("**Seven forecast origins")]
 
 
 def test_section_2_second_window_is_the_first_one_rolled_back():
@@ -716,6 +716,223 @@ def test_limitations_co2_bullet_quotes_the_second_window():
                      "Limitations second window start")
     # "too narrow on one split and too wide on the other", for the headline kernel.
     assert c["arms"]["rq_quad"]["cover"] < 0.95 < w["arms"]["rq_quad"]["cover"]
+
+
+# -- Sec. 2, seven forecast origins (experiments/co2_rolling.py) -------------
+
+ROLLING_COLUMNS = ("handset", "base", "rq", "base_quad", "rq_quad")
+
+
+def rolling_text() -> str:
+    body = section("2.")
+    start = body.index("**Seven forecast origins, and the curvature term")
+    return body[start:body.index("The forecast at the top of this README")]
+
+
+def rolling_rows() -> dict:
+    """{origin as printed: {column: scores}}, the hand-set kernel included."""
+    return {f"{o['start']:.1f}": {"handset": o["handset"], **o["arms"]}
+            for o in log("co2_rolling")["origins"]}
+
+
+def test_section_2_rolling_origins_repeat_the_two_logged_splits():
+    """Origins 0 and 2 are the splits co2.py and co2_second_window.py ran.
+
+    Same data, kernels, inits and step counts, so every shared arm has to
+    agree. The RationalQuadratic arm runs longer here and may only move by
+    what the README says it moves by.
+    """
+    origins = log("co2_rolling")["origins"]
+    moved = float(quoted(rolling_text(), r"moves its RMSE by at most ([\d.]+)\s+ppm"))
+    for o, name in ((origins[0], "co2"), (origins[2], "co2_second_window")):
+        ref = log(name)
+        assert o["n_train"] == ref["n_train"]
+        for key in ("rmse", "cover", "bias", "mean_sd"):
+            assert o["handset"][key] == pytest.approx(ref["handset"][key], rel=1e-9)
+            for arm in ("base", "base_quad", "rq_quad"):
+                assert o["arms"][arm]["steps"] == ref["arms"][arm]["steps"]
+                assert o["arms"][arm][key] == pytest.approx(
+                    ref["arms"][arm][key], rel=1e-9), (name, arm, key)
+        assert o["arms"]["rq"]["steps"] == 2000 and ref["arms"]["rq"]["steps"] == 800
+        assert abs(o["arms"]["rq"]["rmse"] - ref["arms"]["rq"]["rmse"]) <= moved
+    # The coverage it moves, and the second window's corrected reading.
+    pairs = quoted(rolling_text(), r"coverage from ([\d.]+) to ([\d.]+) and from "
+                                   r"([\d.]+) to ([\d.]+)\. On shorter")
+    logged = [log(n)["arms"]["rq"]["cover"] for n in ("co2", "co2_second_window")]
+    here = [origins[k]["arms"]["rq"]["cover"] for k in (0, 2)]
+    for value, printed in zip((logged[0], here[0], logged[1], here[1]), pairs):
+        assert_rounds_to(value, printed, "RQ coverage at 800 and 2000 steps")
+    rmse, cover = quoted(second_window_text(),
+                         r"in the run below, it\s+reads ([\d.]+) ppm and ([\d.]+)\.")
+    assert_rounds_to(origins[2]["arms"]["rq"]["rmse"], rmse, "second window converged RQ RMSE")
+    assert_rounds_to(here[1], cover, "second window converged RQ coverage")
+
+
+def test_section_2_rolling_origins_are_spaced_by_half_the_horizon():
+    d = log("co2_rolling")
+    origins, horizon = d["origins"], log("co2")["horizon"]
+    assert SPELLED[quoted(rolling_text(), r"\*\*(\w+) forecast origins").lower()] \
+        == len(origins)
+    for k, o in enumerate(origins):
+        assert o["start"] == pytest.approx(2015.0 - k * horizon / 2)
+        assert o["end"] == pytest.approx(o["start"] + horizon)
+    assert_rounds_to(horizon, quoted(rolling_text(), r"scoring the next ([\d.]+) years"),
+                     "rolling horizon")
+    assert_rounds_to(origins[-1]["start"],
+                     quoted(rolling_text(), r"at a time, to ([\d.]+), refitting"),
+                     "earliest origin")
+    # The summary block is what the per-origin rows average to.
+    for arm in ROLLING_COLUMNS:
+        rows = [r[arm] for r in rolling_rows().values()]
+        for key, sub in (("all", rows), ("disjoint", rows[::2])):
+            s = d["summary"][arm][key]
+            assert s["mean_rmse"] == pytest.approx(np.mean([r["rmse"] for r in sub]))
+            assert s["worst_rmse"] == max(r["rmse"] for r in sub)
+            assert s["mean_cover"] == pytest.approx(np.mean([r["cover"] for r in sub]))
+            assert s["mean_lpd"] == pytest.approx(np.mean([r["lpd"] for r in sub]))
+
+
+@pytest.mark.parametrize("k", range(7))
+def test_section_2_rolling_table_row(k):
+    o = log("co2_rolling")["origins"][k]
+    origin = f"{o['start']:.1f}"
+    row = cells(rolling_text(), origin)
+    before, after = (x.strip() for x in row[1].split("→"))
+    assert_rounds_to(o["growth_before"], before, f"growth before {origin}")
+    assert_rounds_to(o["growth_heldout"], after, f"growth after {origin}")
+    for arm, cell in zip(ROLLING_COLUMNS, row[2:]):
+        rmse, cover = quoted(cell, r"^([\d.]+) \(([\d.]+)\)$")
+        assert_rounds_to(rolling_rows()[origin][arm]["rmse"], rmse, f"{origin} {arm} RMSE")
+        assert_rounds_to(rolling_rows()[origin][arm]["cover"], cover, f"{origin} {arm} coverage")
+
+
+@pytest.mark.parametrize("label, key, over", [
+    ("mean RMSE, all seven", "mean_rmse", "all"),
+    ("mean RMSE, four disjoint", "mean_rmse", "disjoint"),
+    ("worst RMSE", "worst_rmse", "all"),
+    ("mean coverage", "mean_cover", "all"),
+    ("mean log density, all seven", "mean_lpd", "all"),
+    ("mean log density, four disjoint", "mean_lpd", "disjoint"),
+])
+def test_section_2_rolling_summary_row(label, key, over):
+    summary = log("co2_rolling")["summary"]
+    for arm, cell in zip(ROLLING_COLUMNS, cells(rolling_text(), label)[1:]):
+        assert_rounds_to(summary[arm][over][key], cell, f"{label} {arm}")
+
+
+def test_section_2_rolling_curvature_wins_on_average_and_fails_once():
+    d, rows, text = log("co2_rolling"), rolling_rows(), rolling_text()
+    s = d["summary"]
+    ours, hand = quoted(text, r"lowest mean RMSE, ([\d.]+) ppm against ([\d.]+) for")
+    assert_rounds_to(s["rq_quad"]["all"]["mean_rmse"], ours, "rolling mean RMSE")
+    assert_rounds_to(s["handset"]["all"]["mean_rmse"], hand, "rolling hand-set mean RMSE")
+    assert min(s, key=lambda a: s[a]["all"]["mean_rmse"]) == "rq_quad"
+    below = [o for o, r in rows.items() if r["rq_quad"]["rmse"] <= r["handset"]["rmse"]]
+    assert SPELLED[quoted(text, r"hand-set kernel at (\w+) origins of seven \(")] == len(below)
+    tie = quoted(text, r"\(at ([\d.]+) the two\s+tie\)")
+    assert abs(rows[tie]["rq_quad"]["rmse"] - rows[tie]["handset"]["rmse"]) < 0.005
+    # The failure, and what sets that origin apart.
+    where = quoted(text, r"But at ([\d.]+) both quadratic fits are the worst")
+    bad = rows[where]
+    assert set(sorted(bad, key=lambda a: bad[a]["rmse"])[-2:]) == {"base_quad", "rq_quad"}
+    q1, q2, h, b1, b2, c1, c2 = quoted(
+        text, r"worst rows, ([\d.]+) and ([\d.]+) ppm\s+against the hand-set "
+              r"([\d.]+), forecasting ([\d.]+) and ([\d.]+) ppm too high with "
+              r"coverage\s+([\d.]+) and ([\d.]+)\.")
+    for arm, r, b, c in (("base_quad", q1, b1, c1), ("rq_quad", q2, b2, c2)):
+        assert_rounds_to(bad[arm]["rmse"], r, f"{where} {arm} RMSE")
+        assert_rounds_to(-bad[arm]["bias"], b, f"{where} {arm} overshoot")
+        assert_rounds_to(bad[arm]["cover"], c, f"{where} {arm} coverage")
+    assert_rounds_to(bad["handset"]["rmse"], h, f"{where} hand-set RMSE")
+    slowed = [o for o in d["origins"] if o["growth_heldout"] < o["growth_before"]]
+    assert [f"{o['start']:.1f}" for o in slowed] == [where]
+    before, after = quoted(text, r"growth rate\s+fell, ([\d.]+) to ([\d.]+) ppm/yr")
+    assert_rounds_to(slowed[0]["growth_before"], before, "growth before the slowdown")
+    assert_rounds_to(slowed[0]["growth_heldout"], after, "growth after it")
+
+
+def test_section_2_rolling_log_density_reverses_the_order():
+    s, rows, text = log("co2_rolling")["summary"], rolling_rows(), rolling_text()
+    h7, q7 = quoted(text, r"hand-set kernel first, (−[\d.]+) against (−[\d.]+) per month")
+    q4, h4 = quoted(text, r"round, (−[\d.]+) against (−[\d.]+)\.")
+    for arm, over, printed in (("handset", "all", h7), ("rq_quad", "all", q7),
+                               ("rq_quad", "disjoint", q4), ("handset", "disjoint", h4)):
+        assert_rounds_to(s[arm][over]["mean_lpd"], printed.replace("−", "-"),
+                         f"rolling log density {arm} {over}")
+    assert max(s, key=lambda a: s[a]["all"]["mean_lpd"]) == "handset"
+    assert max(s, key=lambda a: s[a]["disjoint"]["mean_lpd"]) == "rq_quad"
+    worst, where = quoted(text, r"quadratic fit scores (−[\d.]+) at ([\d.]+)\.")
+    assert_rounds_to(rows[where]["rq_quad"]["lpd"], worst.replace("−", "-"),
+                     "rolling worst log density")
+    assert where not in list(rows)[::2]                      # "leave 1986.6 out"
+
+
+def test_section_2_rolling_ml_ii_and_the_evidence():
+    rows, text = rolling_rows(), rolling_text()
+    n = SPELLED[quoted(text, r"worse than the hand-set kernel at (\w+)\s+origins of seven, for")]
+    exceptions = set(quoted(text, r"same for both, ([\d.]+) and ([\d.]+), so"))
+    for arm in ("base", "rq"):
+        better = {o for o, r in rows.items() if r[arm]["rmse"] < r["handset"]["rmse"]}
+        assert better == exceptions and len(rows) - len(better) == n, arm
+    arms = ("base", "rq", "base_quad", "rq_quad")
+    assert all(max(arms, key=lambda a: r[a]["lml"]) == "rq_quad" for r in rows.values())
+    best = [min(arms, key=lambda a: r[a]["rmse"]) for r in rows.values()]
+    assert best.count("rq_quad") == SPELLED[
+        quoted(text, r"lowest\s+RMSE\s+of\s+the\s+four\s+at\s+(\w+)\.")]
+
+
+def test_section_2_rolling_coverage():
+    d, rows, text = log("co2_rolling"), rolling_rows(), rolling_text()
+    s = d["summary"]
+    hand, ours, lo, lo_at, hi, hi_at = quoted(
+        text, r"hand-set kernel's\s+([\d.]+), and the kernel in the headline "
+              r"figure averages ([\d.]+), from ([\d.]+) at ([\d.]+)\s+to "
+              r"([\d.]+) at ([\d.]+)\. At")
+    assert max(s, key=lambda a: s[a]["all"]["mean_cover"]) == "handset"
+    assert_rounds_to(s["handset"]["all"]["mean_cover"], hand, "rolling hand-set coverage")
+    assert_rounds_to(s["rq_quad"]["all"]["mean_cover"], ours, "rolling headline coverage")
+    cov = {o: r["rq_quad"]["cover"] for o, r in rows.items()}
+    assert min(cov, key=cov.get) == lo_at and max(cov, key=cov.get) == hi_at
+    assert_rounds_to(cov[lo_at], lo, "rolling lowest coverage")
+    assert_rounds_to(cov[hi_at], hi, "rolling highest coverage")
+    where, g0, g1, low = quoted(
+        text, r"\. At ([\d.]+) growth went from ([\d.]+) to ([\d.]+) ppm/yr and "
+              r"every\s+kernel ran at least ([\d.]+) ppm low")
+    o = next(o for o in d["origins"] if f"{o['start']:.1f}" == where)
+    assert_rounds_to(o["growth_before"], g0, "growth before 1997.9")
+    assert_rounds_to(o["growth_heldout"], g1, "growth after 1997.9")
+    assert 0 <= min(r["bias"] for r in rows[where].values()) - float(low) < 0.1
+    # The step-count note: what the shipped run used, and what it reached.
+    where, reached = quoted(text, r"at ([\d.]+) it reads [\d.]+ ppm\s+at step 800 "
+                                  r"and ([\d.]+) at\s+2000")
+    assert_rounds_to(rows[where]["rq"]["rmse"], reached, "converged RQ RMSE")
+
+
+def test_rolling_numbers_quoted_outside_its_own_paragraphs():
+    s, rows, body = log("co2_rolling")["summary"], rolling_rows(), section("2.")
+    assert_rounds_to(s["rq_quad"]["all"]["mean_cover"],
+                     quoted(body, r"seven origins its kernel averages ([\d.]+)\s+coverage"),
+                     "headline figure rolling coverage")
+    assert SPELLED[quoted(body, r"tried further down, (\w+)\s+reproduce it")] == 5
+    assert SPELLED[quoted(body, r"side with it\s+(\w+) times")] == 5
+    base_loses = sum(r["base"]["rmse"] > r["handset"]["rmse"] for r in rows.values())
+    assert base_loses == 5
+    # "too narrow more often" than too wide, for both quadratic fits.
+    for arm in ("base_quad", "rq_quad"):
+        cov = [r[arm]["cover"] for r in rows.values()]
+        assert sum(c < 0.95 for c in cov) > sum(c > 0.95 for c in cov)
+    lim = README.split("## Limitations / next")[1].split("## References")[0]
+    ours, hand, cover = quoted(
+        lim, r"lowest mean RMSE, ([\d.]+) ppm against the\s+hand-set ([\d.]+), "
+             r"and averages (\d+)% coverage")
+    assert_rounds_to(s["rq_quad"]["all"]["mean_rmse"], ours, "Limitations rolling RMSE")
+    assert_rounds_to(s["handset"]["all"]["mean_rmse"], hand, "Limitations hand-set RMSE")
+    assert_rounds_to(100 * s["rq_quad"]["all"]["mean_cover"], cover, "Limitations coverage")
+    bad, good, where = quoted(
+        lim, r"growth slowed \(([\d.]+) ppm against ([\d.]+) at ([\d.]+)\)")
+    assert_rounds_to(rows[where]["rq_quad"]["rmse"], bad, "Limitations slowdown RMSE")
+    assert_rounds_to(rows[where]["handset"]["rmse"], good, "Limitations slowdown hand-set")
+    assert s["rq_quad"]["all"]["mean_lpd"] < s["handset"]["all"]["mean_lpd"]
 
 
 # -- Sec. 3: wide networks are GPs (experiments/ntk_experiments.py) --------

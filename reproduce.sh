@@ -3,7 +3,7 @@
 # Regenerate every figure in figures/ and every number in the README, end to
 # end, from a clean checkout.
 #
-#     ./reproduce.sh              # full suite, about an hour (see below)
+#     ./reproduce.sh              # full suite, over an hour (see below)
 #     PYTHON=/path/to/python ./reproduce.sh
 #
 # The last fully timed run was 1537 s (~26 min) from a fresh clone on the
@@ -15,10 +15,12 @@
 # and mypy. Steps 1 to 19 come to ~38 min, that run's ~28 plus step 19; Sec. 14 is the
 # section about why two runs of the same work disagree by that much, so take
 # either as an order of magnitude and neither as a property of the code.
-# The README's "about an hour" adds steps 20 and 21 to those ~38 min: 21 (15
+# The README's "over an hour" adds steps 20 and 21 to those ~38 min: 21 (15
 # runs in a 5-process pool) measured at 350 s, 20's SGPR reference at about
 # 700 s, and 20's six SVGP runs are an estimate.
 # Step 22 (seven ML-II fits on n = 545) measured at 422 s on its own.
+# Step 23 (28 ML-II fits over seven origins, in a process pool)
+# measured at 365 to 645 s.
 #
 # There is nothing to download and no cached state: the library is NumPy, the
 # only data file (data/co2_mm_mlo.txt, the Mauna Loa monthly record) is
@@ -105,6 +107,7 @@ step "19. SVGP's full loop vs full-batch SGPR"          experiments/svgp.py
 step "20. the same loop at n = 200,000"                experiments/svgp_large_n.py
 step "21. which decay stops its drift (reads 20's log)" experiments/svgp_drift.py
 step "22. CO2 again, split rolled back one window"      experiments/co2_second_window.py
+step "23. CO2 a third way: seven forecast origins"      experiments/co2_rolling.py
 
 echo
 echo "=================================================================="
