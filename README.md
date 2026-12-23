@@ -380,6 +380,50 @@ neighboring held-out windows overlap by half, and the hand-set values and the
 curvature term's init were chosen knowing years that the early origins hold
 out.
 
+**Choosing the kernel by past forecasts does worse than the evidence.** The
+evidence picks the same fit at every origin and that fit is not always the best
+one, so the obvious alternative is to pick whichever kernel has forecast best so
+far. [`experiments/co2_select.py`](experiments/co2_select.py) does that from
+the table above with no new fits: standing at an origin, score all five kernels
+on forecasts from earlier origins whose window has already closed, take the
+best, and read off how its refit did on the years that follow. The windows are
+the full 11.4 years or the first 5.7, the score is log density or RMSE, and it
+is read on the latest closed window or averaged over all of them. All eight
+combinations are in the table, over the five origins from 1992.2 on, the ones
+where every rule has a closed window to look at.
+
+| kernel picked by | mean RMSE (ppm) | mean log density | mean coverage |
+|---|---|---|---|
+| evidence | **1.78** | **−2.20** | 0.77 |
+| log density, 11.4 yr, latest | 3.02 | −3.60 | 0.60 |
+| log density, 11.4 yr, all past | 3.14 | −3.52 | 0.74 |
+| RMSE, 11.4 yr, latest | 2.47 | −2.63 | 0.72 |
+| RMSE, 11.4 yr, all past | 3.42 | −3.15 | 0.60 |
+| log density, 5.7 yr, latest | 3.21 | −3.69 | 0.58 |
+| log density, 5.7 yr, all past | 3.18 | −3.67 | 0.58 |
+| RMSE, 5.7 yr, latest | 2.50 | −3.27 | 0.70 |
+| RMSE, 5.7 yr, all past | 2.67 | −4.16 | 0.70 |
+| hand-set kernel, always | 3.25 | −3.00 | 0.70 |
+| best log density in hindsight | 1.78 | −2.18 | 0.79 |
+
+The best of the eight averages 2.47 ppm against 1.78 for the evidence. Out of
+their 44 picks, one has a lower RMSE than the evidence's pick at the same
+origin, by 0.02 ppm. The likely reason is the growth column above: the rate
+keeps changing, so the kernel that suited the last window is often wrong for
+the next one. At 2003.6, for instance, the latest closed 11.4-year window is
+the one from 1992.2, where the hand-set kernel had the best log density. It
+then missed by 3.91 ppm where the curvature fits missed by 0.37 and 0.38.
+
+This is not evidence that the evidence can tell a good kernel from a bad one.
+It named the same kernel every time, so its row is also the row for always
+using the curvature composite, a kernel that was added knowing the whole
+record. The five origins also leave out 1986.6, where that kernel fails.
+The 5.7-year rules can choose there too, and over those six origins
+the evidence averages 2.00 ppm and −3.06 against 2.63 and −4.66 for the
+best of them, while always using the hand-set kernel gives 2.85 ppm and −2.76,
+the best log density of the three. With five or six overlapping origins, the
+safe reading is that validation on past windows did not help here.
+
 The forecast at the top of this README is that model, the RationalQuadratic
 composite with the line and the curvature term, refit on all 819 months. It
 used to be the composite with no polynomial terms, which the quadratic one
@@ -1544,7 +1588,7 @@ One command, from a clean clone:
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # tests, mypy, then all 23 experiments: over an hour
+./reproduce.sh                  # tests, mypy, then all 24 experiments: over an hour
 ```
 
 `requirements.txt` pins the exact versions every committed figure and number was
@@ -1576,7 +1620,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 636 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 652 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1584,6 +1628,7 @@ python validate.py              # ~3 s
 python co2.py                   # ~10 min (nine ML-II fits; --steps 2000 for the convergence check)
 python co2_second_window.py     # ~7 min (the same seven hold-out fits, split rolled back to 2003.6)
 python co2_rolling.py           # ~8 min (seven forecast origins, 28 fits in a process pool)
+python co2_select.py            # ~1 s  (picks the kernel by past forecasts; reads co2_rolling's log)
 python ntk_experiments.py       # ~5 s
 python sklearn_parity.py        # ~1 s  (parity + speed vs scikit-learn)
 python heteroscedastic.py       # ~1 s  (two-stage input-dependent noise)
@@ -1767,8 +1812,11 @@ monthly record), is committed, so there is nothing to download.
   2015) the curvature composite has the lowest mean RMSE, 1.84 ppm against the
   hand-set 2.58, and averages 75% coverage. It fails at the one origin after
   which growth slowed (3.06 ppm against 0.84 at 1986.6), and that is enough to
-  put it behind the hand-set kernel on mean log predictive density. Still
-  untried: choosing the kernel by predictive score rather than evidence.
+  put it behind the hand-set kernel on mean log predictive density. Choosing
+  the kernel by its past forecasts instead of the evidence does not fix that:
+  eight versions of the rule average 2.47 ppm at best over five origins, where
+  the evidence's pick averages 1.78. Untried: averaging the kernels' forecasts
+  instead of picking one.
 - **Non-Gaussian likelihoods reach as far as Laplace and no further.** §16 adds
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it

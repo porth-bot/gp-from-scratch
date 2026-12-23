@@ -20,7 +20,7 @@
 # 700 s, and 20's six SVGP runs are an estimate.
 # Step 22 (seven ML-II fits on n = 545) measured at 422 s on its own.
 # Step 23 (28 ML-II fits over seven origins, in a process pool)
-# measured at 365 to 645 s.
+# measured at 365 to 645 s. Step 24 refits nothing and takes about a second.
 #
 # There is nothing to download and no cached state: the library is NumPy, the
 # only data file (data/co2_mm_mlo.txt, the Mauna Loa monthly record) is
@@ -108,6 +108,7 @@ step "20. the same loop at n = 200,000"                experiments/svgp_large_n.
 step "21. which decay stops its drift (reads 20's log)" experiments/svgp_drift.py
 step "22. CO2 again, split rolled back one window"      experiments/co2_second_window.py
 step "23. CO2 a third way: seven forecast origins"      experiments/co2_rolling.py
+step "24. CO2 kernel picked by past score (reads 23's log)" experiments/co2_select.py
 
 echo
 echo "=================================================================="

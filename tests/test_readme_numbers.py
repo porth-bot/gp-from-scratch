@@ -113,7 +113,8 @@ INSTRUMENTED = {
 LIMITATIONS_ONLY = {"svgp", "svgp_large_n", "svgp_drift"}
 
 # Second logs behind a section that INSTRUMENTED already counts once.
-SECOND_LOGS = {"co2_second_window": "2.", "co2_rolling": "2."}
+SECOND_LOGS = {"co2_second_window": "2.", "co2_rolling": "2.",
+               "co2_select": "2."}
 
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
@@ -726,7 +727,7 @@ ROLLING_COLUMNS = ("handset", "base", "rq", "base_quad", "rq_quad")
 def rolling_text() -> str:
     body = section("2.")
     start = body.index("**Seven forecast origins, and the curvature term")
-    return body[start:body.index("The forecast at the top of this README")]
+    return body[start:body.index("**Choosing the kernel by past forecasts")]
 
 
 def rolling_rows() -> dict:
@@ -933,6 +934,128 @@ def test_rolling_numbers_quoted_outside_its_own_paragraphs():
     assert_rounds_to(rows[where]["rq_quad"]["rmse"], bad, "Limitations slowdown RMSE")
     assert_rounds_to(rows[where]["handset"]["rmse"], good, "Limitations slowdown hand-set")
     assert s["rq_quad"]["all"]["mean_lpd"] < s["handset"]["all"]["mean_lpd"]
+
+
+# -- Sec. 2, picking the kernel by past score (experiments/co2_select.py) -----
+
+SELECT_ROWS = (
+    ("evidence |", "evidence"),
+    ("log density, 11.4 yr, latest", "full_lpd_latest"),
+    ("log density, 11.4 yr, all past", "full_lpd_mean"),
+    ("RMSE, 11.4 yr, latest", "full_rmse_latest"),
+    ("RMSE, 11.4 yr, all past", "full_rmse_mean"),
+    ("log density, 5.7 yr, latest", "half_lpd_latest"),
+    ("log density, 5.7 yr, all past", "half_lpd_mean"),
+    ("RMSE, 5.7 yr, latest", "half_rmse_latest"),
+    ("RMSE, 5.7 yr, all past", "half_rmse_mean"),
+    ("hand-set kernel, always", "always_handset"),
+    ("best log density in hindsight", "hindsight_lpd"),
+)
+SELECT_RULES = [key for _, key in SELECT_ROWS if key.startswith(("full_", "half_"))]
+
+
+def select_text() -> str:
+    body = section("2.")
+    start = body.index("**Choosing the kernel by past forecasts")
+    return body[start:body.index("The forecast at the top of this README")]
+
+
+@pytest.mark.parametrize("label, rule", SELECT_ROWS)
+def test_section_2_selection_table_row(label, rule):
+    row = cells(select_text(), label)
+    for key, cell in zip(("mean_rmse", "mean_lpd", "mean_cover"), row[1:]):
+        assert_rounds_to(log("co2_select")["rules"][rule]["five"][key], cell,
+                         f"selection {rule} {key}")
+
+
+def test_section_2_selection_never_looks_ahead():
+    """Every pick, recomputed here from windows that closed by its origin."""
+    d, rolling = log("co2_select"), log("co2_rolling")["origins"]
+    full = [{"handset": o["handset"], **o["arms"]} for o in rolling]
+    assert d["starts"] == [o["start"] for o in rolling]
+    ends = {"full": [o["end"] for o in rolling],
+            "half": [s + d["half_horizon"] for s in d["starts"]]}
+    for rule in SELECT_RULES:
+        horizon, metric, pool = rule.split("_")
+        table = full if horizon == "full" else d["half_scores"]
+        for k, pick in enumerate(d["rules"][rule]["picks"]):
+            closed = [j for j in range(len(rolling))
+                      if ends[horizon][j] <= d["starts"][k] + 1e-6]
+            assert closed and min(closed) > k
+            if pool == "latest":
+                closed = [min(closed)]
+            past = {a: np.mean([table[j][a][metric] for j in closed])
+                    for a in ROLLING_COLUMNS}
+            assert pick == (max if metric == "lpd" else min)(past, key=past.get), (rule, k)
+        # And the outcome is what the picked refits scored, from the rolling log.
+        got = [full[k][a]["rmse"] for k, a in enumerate(d["rules"][rule]["picks"][:5])]
+        assert d["rules"][rule]["five"]["mean_rmse"] == pytest.approx(np.mean(got))
+
+
+def test_section_2_selection_does_worse_than_the_evidence():
+    d, rows, text = log("co2_select")["rules"], rolling_rows(), select_text()
+    ev, order = d["evidence"], list(rows)
+    assert set(ev["picks"]) == {"rq_quad"}                  # "the same kernel every time"
+    assert ev["five"] == d["always_rq_quad"]["five"]
+    for key, sign in (("mean_rmse", -1), ("mean_lpd", 1)):
+        assert all(sign * d[r]["five"][key] < sign * ev["five"][key] for r in SELECT_RULES)
+    best, ours = quoted(text, r"eight averages ([\d.]+) ppm against ([\d.]+) for")
+    low = min(d[r]["five"]["mean_rmse"] for r in SELECT_RULES)
+    assert_rounds_to(low, best, "best past-score rule")
+    assert_rounds_to(ev["five"]["mean_rmse"], ours, "evidence's pick")
+    n, wins, by = quoted(text, r"their (\d+) picks, (\w+) has a lower RMSE than the "
+                               r"evidence's pick at the same\s+origin, by ([\d.]+) ppm")
+    gaps = [rows[order[k]]["rq_quad"]["rmse"] - rows[order[k]][a]["rmse"]
+            for r in SELECT_RULES for k, a in enumerate(d[r]["picks"])]
+    assert len(gaps) == int(n) and sum(g > 0 for g in gaps) == SPELLED[wins]
+    assert_rounds_to(max(gaps), by, "the one better pick's margin")
+    # The worked example.
+    at, seen, hand, q1, q2 = quoted(
+        text, r"At ([\d.]+), for instance, the latest closed 11\.4-year window is\s+the "
+              r"one from ([\d.]+), where [^.]+\. It\s+then missed by ([\d.]+) ppm where "
+              r"the curvature fits missed by ([\d.]+) and ([\d.]+)\.")
+    assert order.index(seen) == order.index(at) + 2
+    assert max(rows[seen], key=lambda a: rows[seen][a]["lpd"]) == "handset"
+    for arm, printed in (("handset", hand), ("base_quad", q1), ("rq_quad", q2)):
+        assert_rounds_to(rows[at][arm]["rmse"], printed, f"{at} {arm}")
+
+
+def test_section_2_selection_over_six_origins():
+    d, text = log("co2_select")["rules"], select_text()
+    er, el, br, bl, hr, hl = quoted(
+        text, r"origins\s+the evidence averages ([\d.]+) ppm and (−[\d.]+) against "
+              r"([\d.]+) and (−[\d.]+) for the\s+best of them, while always using the "
+              r"hand-set kernel gives ([\d.]+) ppm and (−[\d.]+),")
+    half = [r for r in SELECT_RULES if r.startswith("half_")]
+    best = min(half, key=lambda r: d[r]["six"]["mean_rmse"])
+    assert best == max(half, key=lambda r: d[r]["six"]["mean_lpd"])
+    for rule, r, lpd in (("evidence", er, el), (best, br, bl), ("always_handset", hr, hl)):
+        assert_rounds_to(d[rule]["six"]["mean_rmse"], r, f"six origins {rule} RMSE")
+        assert_rounds_to(d[rule]["six"]["mean_lpd"], lpd.replace("−", "-"),
+                         f"six origins {rule} log density")
+    assert max(("evidence", best, "always_handset"),
+               key=lambda r: d[r]["six"]["mean_lpd"]) == "always_handset"
+    # The windows, and which origins the two averages run over.
+    order, half_len = list(rolling_rows()), log("co2_select")["half_horizon"]
+    long, short = quoted(text, r"the full ([\d.]+) years or the first ([\d.]+), the")
+    assert_rounds_to(2 * half_len, long, "full validation window")
+    assert_rounds_to(half_len, short, "half validation window")
+    assert quoted(text, r"The ([\d.]+)-year rules can choose there too") == short
+    n_full, n_half = (len(d[r]["picks"]) for r in ("full_lpd_mean", "half_lpd_mean"))
+    assert (n_full, n_half) == (5, 6)
+    assert order[n_full - 1] == quoted(text, r"five origins from ([\d.]+) on")
+    assert order[n_half - 1] == quoted(text, r"also leave out ([\d.]+), where")
+
+
+def test_selection_numbers_quoted_in_limitations():
+    d = log("co2_select")["rules"]
+    lim = README.split("## Limitations / next")[1].split("## References")[0]
+    n, best, ours = quoted(lim, r"(\w+) versions of the rule average ([\d.]+) ppm at best "
+                                r"over five origins, where\s+the evidence's pick averages "
+                                r"([\d.]+)\.")
+    assert SPELLED[n] == len(SELECT_RULES)
+    assert_rounds_to(min(d[r]["five"]["mean_rmse"] for r in SELECT_RULES), best, "Limitations")
+    assert_rounds_to(d["evidence"]["five"]["mean_rmse"], ours, "Limitations evidence")
 
 
 # -- Sec. 3: wide networks are GPs (experiments/ntk_experiments.py) --------
