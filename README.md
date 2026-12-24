@@ -424,6 +424,38 @@ best of them, while always using the hand-set kernel gives 2.85 ppm and −2.76,
 the best log density of the three. With five or six overlapping origins, the
 safe reading is that validation on past windows did not help here.
 
+**Averaging the kernels' forecasts gives the best mean log density, and it is
+still not calibrated.** Instead of picking a kernel, keep all five fits
+and forecast with their mixture, the average of their predictive distributions,
+scored exactly: the mixture's log density, the RMSE of its mean, and coverage of
+its central 95% interval, read from its CDF
+([`experiments/co2_average.py`](experiments/co2_average.py)). A one-kernel
+mixture reproduces the rolling log's numbers, and the test suite checks the
+mixture scoring against closed forms and a numerical integral. Three
+weightings, all fixed before any held-out year was looked at: equal over the
+five kernels, equal over the four ML-II fits, and proportional to evidence over
+those four. Over the seven origins and over the four disjoint windows:
+
+| forecast | mean RMSE (ppm), all seven | mean log density | mean coverage | RMSE, disjoint four | log density, disjoint four | coverage, disjoint four |
+|---|---|---|---|---|---|---|
+| hand-set kernel | 2.58 | −2.59 | 0.78 | 2.13 | −2.22 | 0.84 |
+| evidence's pick | **1.84** | −2.77 | 0.75 | **1.08** | **−1.59** | 0.92 |
+| equal, five kernels | 2.66 | −2.29 | **0.81** | 1.94 | −1.88 | 0.91 |
+| equal, four ML-II | 2.72 | −2.32 | 0.76 | 1.95 | −1.88 | 0.86 |
+| evidence-weighted | 1.87 | **−2.19** | 0.75 | 1.10 | −1.60 | 0.92 |
+
+The evidence-weighted mixture has the best mean log density of the five rows
+over all seven origins, and an RMSE within 0.03 ppm of the pick. It is also
+close to the pick in its weights: the curvature composite carries 0.90 to 0.98
+of the evidence weight at every origin. Its density gain is the other 2 to 10
+percent widening the band where the composite is overconfident: at 1986.6 the
+pick scores −7.31 and the mixture −3.11, while the hand-set kernel scores −1.55
+there. On the four disjoint windows it ties the pick (−1.60 against −1.59), so
+the gain is not established at this sample size. The equal-weight mixture has
+the closest coverage to nominal, 0.81, but its RMSE is second worst, behind
+the four-fit mixture. No weighting's mean coverage reaches the nominal 0.95, so
+the band problem in the headline forecast is not solved by averaging.
+
 The forecast at the top of this README is that model, the RationalQuadratic
 composite with the line and the curvature term, refit on all 819 months. It
 used to be the composite with no polynomial terms, which the quadratic one
@@ -1620,7 +1652,7 @@ machine; §14 measured how little wall clock reproduces, so read them as orders
 of magnitude):
 
 ```bash
-pytest                          # 652 tests (incl. docstring examples); RuntimeWarnings are errors
+pytest                          # 658 tests (incl. docstring examples); RuntimeWarnings are errors
 mypy                            # static type check of the public API (gp/)
 cd experiments
 python prior_samples.py         # ~1 s  (kernel prior gallery)
@@ -1629,6 +1661,7 @@ python co2.py                   # ~10 min (nine ML-II fits; --steps 2000 for the
 python co2_second_window.py     # ~7 min (the same seven hold-out fits, split rolled back to 2003.6)
 python co2_rolling.py           # ~8 min (seven forecast origins, 28 fits in a process pool)
 python co2_select.py            # ~1 s  (picks the kernel by past forecasts; reads co2_rolling's log)
+python co2_average.py           # ~1 s  (averages the five kernels' forecasts; reads co2_rolling's log)
 python ntk_experiments.py       # ~5 s
 python sklearn_parity.py        # ~1 s  (parity + speed vs scikit-learn)
 python heteroscedastic.py       # ~1 s  (two-stage input-dependent noise)
@@ -1815,8 +1848,10 @@ monthly record), is committed, so there is nothing to download.
   put it behind the hand-set kernel on mean log predictive density. Choosing
   the kernel by its past forecasts instead of the evidence does not fix that:
   eight versions of the rule average 2.47 ppm at best over five origins, where
-  the evidence's pick averages 1.78. Untried: averaging the kernels' forecasts
-  instead of picking one.
+  the evidence's pick averages 1.78. Averaging the kernels' forecasts instead
+  of picking one was run next (§2): the evidence-weighted mixture has the best
+  mean log density but ties the pick on the four disjoint windows, and no
+  weighting gets coverage to nominal.
 - **Non-Gaussian likelihoods reach as far as Laplace and no further.** §16 adds
   Bernoulli-logit and Poisson-log through the Laplace approximation, with the
   error measured against an importance-sampling oracle rather than assumed: it

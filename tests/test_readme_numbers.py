@@ -114,7 +114,7 @@ LIMITATIONS_ONLY = {"svgp", "svgp_large_n", "svgp_drift"}
 
 # Second logs behind a section that INSTRUMENTED already counts once.
 SECOND_LOGS = {"co2_second_window": "2.", "co2_rolling": "2.",
-               "co2_select": "2."}
+               "co2_select": "2.", "co2_average": "2."}
 
 # The sections whose experiments do not write a log yet. Listed, not silent:
 # the test below pins this against the README's own headings.
@@ -3445,3 +3445,15 @@ def test_the_instrumented_sections_name_the_scripts_that_write_their_logs():
             f"§{number} no longer names experiments/{stem}.py, but "
             f"logs/{stem}.json is checked against it"
         )
+
+
+# -- Sec. 2, averaging the kernels' forecasts (experiments/co2_average.py) -----
+
+def test_averaged_forecast_summary_is_the_one_the_readme_quotes():
+    summary = log("co2_average")["summary"]
+    for rule in ("equal", "evidence"):
+        for key in ("all", "disjoint"):
+            r = summary[rule][key]
+            for value in (r["mean_rmse"], r["mean_lpd"]):
+                cell = f"{value:.2f}".replace("-", "\u2212")
+                assert cell in README, f"{rule}/{key}: {cell} is not in the README"

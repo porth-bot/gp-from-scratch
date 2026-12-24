@@ -109,6 +109,7 @@ step "21. which decay stops its drift (reads 20's log)" experiments/svgp_drift.p
 step "22. CO2 again, split rolled back one window"      experiments/co2_second_window.py
 step "23. CO2 a third way: seven forecast origins"      experiments/co2_rolling.py
 step "24. CO2 kernel picked by past score (reads 23's log)" experiments/co2_select.py
+step "25. CO2 forecasts averaged over the kernels (reads 23's log)" experiments/co2_average.py
 
 echo
 echo "=================================================================="
